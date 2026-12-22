@@ -36,7 +36,9 @@ const ALLOWED_FIELD_KEYS = new Set([
   'true',
   'false',
   'values',
+  'role',
 ]);
+const ALLOWED_FIELD_ROLES = new Set<string>(['spend', 'output', 'info']);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -173,6 +175,15 @@ function validateSchemaField(val: unknown, loc: string, issues: ValidationIssue[
       code: 'SCHEMA_VALIDATION_ERROR',
       message: `${loc}/format must be one of amount, timestamp, duration, percent, bool, enum`,
       path: `${loc}/format`,
+    });
+  }
+
+  if (val.role !== undefined && (typeof val.role !== 'string' || !ALLOWED_FIELD_ROLES.has(val.role))) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc}/role must be one of spend, output, info`,
+      path: `${loc}/role`,
     });
   }
 

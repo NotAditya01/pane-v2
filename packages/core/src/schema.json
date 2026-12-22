@@ -65,6 +65,10 @@
           "minProperties": 1,
           "propertyNames": { "pattern": "^(0|-?[1-9][0-9]*)$" },
           "additionalProperties": { "$ref": "#/$defs/ascii", "minLength": 1 }
+        },
+        "role": {
+          "type": "string",
+          "enum": ["spend", "output", "info"]
         }
       },
       "allOf": [

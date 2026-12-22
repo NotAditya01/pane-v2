@@ -466,7 +466,9 @@ function reconcileSpendingIntent(params: {
   contractId?: string;
   functionName?: string;
   isSac: boolean;
+  sacMetadata?: TokenMetadata;
   networkPassphrase: string;
+  extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
 }): { warnings: PaneWarning[]; intentMismatch: boolean; unreconciled: boolean } {
   const {
     stateChanges,
@@ -477,7 +479,9 @@ function reconcileSpendingIntent(params: {
     contractId,
     functionName,
     isSac,
+    sacMetadata,
     networkPassphrase,
+    extraSacAssets,
   } = params;
 
   const debits = stateChanges.filter((sc) => sc.delta < 0n);
@@ -592,7 +596,59 @@ function reconcileSpendingIntent(params: {
       return { warnings, intentMismatch, unreconciled };
     }
 
-    // Standard non-zero transfer where from !== to:
+    // H2: Issuer-aware SAC transfer reconciliation for non-native issued assets
+    const resolvedSacMeta =
+      sacMetadata ?? resolveVerifiedSacAsset(contractId, networkPassphrase, extraSacAssets);
+    const assetIssuer =
+      resolvedSacMeta && !resolvedSacMeta.isNative && resolvedSacMeta.issuer
+        ? resolvedSacMeta.issuer
+        : undefined;
+
+    if (assetIssuer && expectedFrom === assetIssuer) {
+      // Issuer distribution / mint: no debit from issuer required; verify recipient credit === amount
+      if (toCreditTotal !== expectedAmount) {
+        if (toCreditTotal === 0n) {
+          unreconciled = true;
+          warnings.push({
+            code: 'INTENT_UNRECONCILED_SPENDING',
+            severity: 'MEDIUM',
+            message: `SAC issuer distribution of ${expectedAmount.toString(10)} produced no recipient credit evidence.`,
+          });
+        } else {
+          intentMismatch = true;
+          warnings.push({
+            code: 'INTENT_MISMATCH',
+            severity: 'HIGH',
+            message: `SAC issuer distribution recipient credit ${toCreditTotal.toString(10)} does not match declared amount ${expectedAmount.toString(10)}.`,
+          });
+        }
+      }
+      return { warnings, intentMismatch, unreconciled };
+    }
+
+    if (assetIssuer && expectedTo === assetIssuer) {
+      // Return / burn to issuer: no credit on issuer required; verify sender debit === amount
+      if (fromDebitTotal !== expectedAmount) {
+        if (fromDebitTotal === 0n) {
+          unreconciled = true;
+          warnings.push({
+            code: 'INTENT_UNRECONCILED_SPENDING',
+            severity: 'MEDIUM',
+            message: `SAC return to issuer of ${expectedAmount.toString(10)} produced no sender debit evidence.`,
+          });
+        } else {
+          intentMismatch = true;
+          warnings.push({
+            code: 'INTENT_MISMATCH',
+            severity: 'HIGH',
+            message: `SAC return to issuer sender debit ${fromDebitTotal.toString(10)} does not match declared amount ${expectedAmount.toString(10)}.`,
+          });
+        }
+      }
+      return { warnings, intentMismatch, unreconciled };
+    }
+
+    // Standard non-zero, non-issuer transfer where from !== to:
     if (fromDebitTotal > expectedAmount) {
       intentMismatch = true;
       warnings.push({
@@ -692,71 +748,8 @@ function reconcileSpendingIntent(params: {
     };
   }
 
-  // H2: Explicit spending semantics (NO heuristic regexes!)
-  const amountFields = (fnDescriptor.fields ?? []).filter((f) => f.format === 'amount');
-  if (amountFields.length === 0) {
-    return {
-      warnings: [
-        {
-          code: 'INTENT_MISMATCH',
-          severity: 'HIGH',
-          message: `Simulation debited ${debits.length} balance(s), but descriptor for "${functionName ?? ''}" declares no spending amount fields.`,
-        },
-      ],
-      intentMismatch: true,
-      unreconciled: false,
-    };
-  }
-
-  const hasExplicitRoles = amountFields.some((f) => f.role !== undefined);
-  let spendingFields = hasExplicitRoles
-    ? amountFields.filter((f) => f.role === 'spend')
-    : amountFields.length === 1
-      ? amountFields
-      : [];
-
-  let ambiguousSpend = false;
-  if (!hasExplicitRoles && amountFields.length > 1) {
-    // Multiple amount fields without explicit `role` -> do NOT sum informational fields into spend cap;
-    // withhold `verified` as ambiguous/unreconciled!
-    ambiguousSpend = true;
-    spendingFields = [];
-  }
-
-  const expectedSpendByAsset = new Map<string, bigint>();
-  for (const field of spendingFields) {
-    const ext = extractValueAtPath(field.path, scVals, fnSpec.inputs, structs, true);
-    if (ext.status !== 'ok') continue;
-    const amount = scValToBigIntSafe(ext.value);
-    if (amount === null || amount < 0n) continue;
-
-    let tokenContractId = contractId;
-    if (field.token && 'path' in field.token) {
-      const tokExt = extractValueAtPath(field.token.path, scVals, fnSpec.inputs, structs, false);
-      if (tokExt.status === 'ok' && tokExt.value.type === 'scvAddress') {
-        tokenContractId = scAddressToStrKey(tokExt.value.address);
-      }
-    }
-    if (!tokenContractId) continue;
-
-    const prev = expectedSpendByAsset.get(tokenContractId) ?? 0n;
-    expectedSpendByAsset.set(tokenContractId, prev + amount);
-  }
-
-  const warnings: PaneWarning[] = [];
-  let intentMismatch = false;
-  let unreconciled = false;
-
-  if (ambiguousSpend) {
-    unreconciled = true;
-    warnings.push({
-      code: 'INTENT_UNRECONCILED_SPENDING',
-      severity: 'MEDIUM',
-      message: `Descriptor for "${functionName ?? ''}" has ${amountFields.length} amount fields without explicit spending roles; withholding verified status.`,
-    });
-  }
-
-  // H2: Aggregate ALL debits per (account, normalizedAsset) BEFORE comparing limits
+  // H2: Aggregate ALL debits per (account, normalizedAsset) FIRST so counterparty contract debits
+  // are classified conservatively BEFORE checking whether the descriptor declares spending fields!
   const aggregatedDebits = new Map<
     string,
     { account: string; assetKey: string; assetLabel: string; totalOutflow: bigint }
@@ -778,6 +771,12 @@ function reconcileSpendingIntent(params: {
       });
     }
   }
+
+  const warnings: PaneWarning[] = [];
+  let intentMismatch = false;
+  let unreconciled = false;
+
+  const payerDebits: Array<{ account: string; assetKey: string; assetLabel: string; totalOutflow: bigint }> = [];
 
   for (const agg of aggregatedDebits.values()) {
     if (agg.account !== expectedPayer) {
@@ -811,11 +810,53 @@ function reconcileSpendingIntent(params: {
       }
       continue;
     }
+    payerDebits.push(agg);
+  }
 
-    if (ambiguousSpend) {
-      continue;
+  if (payerDebits.length === 0) {
+    return { warnings, intentMismatch, unreconciled };
+  }
+
+  // H2: Explicit spending semantics:
+  //  - Built-in SAC spend methods (e.g. `burn`) use their trusted `format: 'amount'` field.
+  //  - Custom (non-SAC) descriptors ONLY accept fields explicitly marked `role: 'spend'`!
+  //    Never treat an untagged `format: 'amount'` field as spending authority.
+  const amountFields = (fnDescriptor.fields ?? []).filter((f) => f.format === 'amount');
+  const spendingFields = isSac
+    ? amountFields
+    : amountFields.filter((f) => f.role === 'spend');
+
+  if (spendingFields.length === 0) {
+    unreconciled = true;
+    warnings.push({
+      code: 'INTENT_UNRECONCILED_SPENDING',
+      severity: 'MEDIUM',
+      message: `Simulation debited payer ${expectedPayer}, but descriptor for "${functionName ?? ''}" has no explicit role="spend" amount field authorizing spending.`,
+    });
+    return { warnings, intentMismatch, unreconciled };
+  }
+
+  const expectedSpendByAsset = new Map<string, bigint>();
+  for (const field of spendingFields) {
+    const ext = extractValueAtPath(field.path, scVals, fnSpec.inputs, structs, true);
+    if (ext.status !== 'ok') continue;
+    const amount = scValToBigIntSafe(ext.value);
+    if (amount === null || amount < 0n) continue;
+
+    let tokenContractId = contractId;
+    if (field.token && 'path' in field.token) {
+      const tokExt = extractValueAtPath(field.token.path, scVals, fnSpec.inputs, structs, false);
+      if (tokExt.status === 'ok' && tokExt.value.type === 'scvAddress') {
+        tokenContractId = scAddressToStrKey(tokExt.value.address);
+      }
     }
+    if (!tokenContractId) continue;
 
+    const prev = expectedSpendByAsset.get(tokenContractId) ?? 0n;
+    expectedSpendByAsset.set(tokenContractId, prev + amount);
+  }
+
+  for (const agg of payerDebits) {
     const expectedMax = expectedSpendByAsset.get(agg.assetKey);
     if (expectedMax === undefined) {
       intentMismatch = true;
@@ -1011,27 +1052,42 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   let postSimQuorumStatus = verification?.quorumReport?.status;
   let ledgerProvenanceValid = true;
 
-  if (!isVerifiedSac && resolvedContract) {
+  // Locally derived offline SACs have sacMetadata and zero RPC calls; RPC-resolved SACs & all non-SACs MUST have valid positive minLedger!
+  const resolvedUsedRpc = Boolean(resolvedContract && (!isVerifiedSac || !resolvedContract.sacMetadata));
+  if (resolvedUsedRpc && resolvedContract) {
+    const resMin =
+      resolvedContract.minLedger === undefined
+        ? resolvedContract.latestLedger
+        : resolvedContract.minLedger;
     if (
-      !isValidPositiveLedger(resolvedContract.minLedger) ||
+      !isValidPositiveLedger(resMin) ||
       !isValidPositiveLedger(resolvedContract.latestLedger)
     ) {
       ledgerProvenanceValid = false;
     }
   }
   if (verification) {
+    const verMin =
+      verification.minLedger === undefined
+        ? verification.latestLedger
+        : verification.minLedger;
     if (
-      !isValidPositiveLedger(verification.minLedger) ||
+      !isValidPositiveLedger(verMin) ||
       !isValidPositiveLedger(verification.latestLedger)
     ) {
       ledgerProvenanceValid = false;
     }
-    if (
-      verification.quorumReport &&
-      (!isValidPositiveLedger(verification.quorumReport.minLedger) ||
-        !isValidPositiveLedger(verification.quorumReport.latestLedger))
-    ) {
-      ledgerProvenanceValid = false;
+    if (verification.quorumReport) {
+      const qMin =
+        verification.quorumReport.minLedger === undefined
+          ? verification.quorumReport.latestLedger
+          : verification.quorumReport.minLedger;
+      if (
+        !isValidPositiveLedger(qMin) ||
+        !isValidPositiveLedger(verification.quorumReport.latestLedger)
+      ) {
+        ledgerProvenanceValid = false;
+      }
     }
   }
 
@@ -1069,15 +1125,20 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
           expectedWasmHash: authoritativeWasmHash,
           extraSacAssets,
         });
-        const execRecheckMin = isValidPositiveLedger(recheckExec.minLedger)
-          ? recheckExec.minLedger
-          : isValidPositiveLedger(recheckExec.latestLedger)
-            ? recheckExec.latestLedger
-            : 0;
+        // H9: NEVER fall back to latestLedger when minLedger is explicitly 0!
+        const execRecheckMin =
+          recheckExec.minLedger === undefined
+            ? isValidPositiveLedger(recheckExec.latestLedger)
+              ? recheckExec.latestLedger
+              : 0
+            : isValidPositiveLedger(recheckExec.minLedger)
+              ? recheckExec.minLedger
+              : 0;
 
         if (
           recheckExec.stale ||
           recheckExec.effectiveWasmHash !== authoritativeWasmHash ||
+          !isValidPositiveLedger(execRecheckMin) ||
           execRecheckMin < simulation.latestLedger
         ) {
           snapshotStale = true;
@@ -1085,8 +1146,8 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             code: 'STALE_ATTESTATION',
             severity: 'MEDIUM',
             message:
-              execRecheckMin < simulation.latestLedger
-                ? `Post-simulation executable recheck (ledger #${execRecheckMin}) is older than simulation ledger #${simulation.latestLedger}.`
+              !isValidPositiveLedger(execRecheckMin) || execRecheckMin < simulation.latestLedger
+                ? `Post-simulation executable recheck (ledger #${execRecheckMin}) is invalid or older than simulation ledger #${simulation.latestLedger}.`
                 : `Contract executable changed between verification (ledger #${preMinLedger}) and simulation (ledger #${simulation.latestLedger}).`,
           });
         } else if (
@@ -1104,11 +1165,15 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             networkPassphrase,
             rpcClient: client,
           });
-          const quorumRecheckMin = isValidPositiveLedger(recheckQuorum.minLedger)
-            ? recheckQuorum.minLedger
-            : isValidPositiveLedger(recheckQuorum.latestLedger)
-              ? recheckQuorum.latestLedger
-              : 0;
+          // H9: NEVER fall back to latestLedger when minLedger is explicitly 0!
+          const quorumRecheckMin =
+            recheckQuorum.minLedger === undefined
+              ? isValidPositiveLedger(recheckQuorum.latestLedger)
+                ? recheckQuorum.latestLedger
+                : 0
+              : isValidPositiveLedger(recheckQuorum.minLedger)
+                ? recheckQuorum.minLedger
+                : 0;
           postSimQuorumStatus = recheckQuorum.status;
 
           // H8: Monotonic synchronization — NEVER downgrade a stronger negative status (e.g. revoked -> mismatch/stale)
@@ -1223,7 +1288,9 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
         contractId: primaryContractId,
         functionName: primaryFunctionName,
         isSac: isVerifiedSac,
+        sacMetadata: resolvedContract?.sacMetadata,
         networkPassphrase,
+        extraSacAssets,
       });
       if (recon.warnings.length > 0) {
         warnings.push(...recon.warnings);

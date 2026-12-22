@@ -360,7 +360,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
           intent: 'Swap tokens',
           auth: ['user'],
           fields: [
-            { path: ['amount'], label: 'Amount', format: 'amount', token: { path: ['token_in'] } },
+            { path: ['amount'], label: 'Amount', format: 'amount', token: { path: ['token_in'] }, role: 'spend' },
             { path: ['user'], label: 'User' },
             { path: ['token_in'], label: 'Token In' },
           ],
@@ -564,7 +564,14 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, {
         latestLedger: 101,
-        stateChanges: [{ type: 'updated', key: '', before: execBefore, after: execAfter }],
+        stateChanges: [
+          {
+            type: 'updated',
+            key: buildContractInstanceLedgerKey(SWAP_CONTRACT).toXdr('base64'),
+            before: execBefore,
+            after: execAfter,
+          },
+        ],
       }),
     });
     expect(upgradeDiff.upgradeDetected).toBe(true);

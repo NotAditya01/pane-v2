@@ -65,11 +65,13 @@ export async function verifyManifest(
 
   warnings.push(...resolved.warnings);
   let latestLedger = isValidPositiveLedger(resolved.latestLedger) ? resolved.latestLedger : 0;
-  let minLedger = isValidPositiveLedger(resolved.minLedger)
-    ? resolved.minLedger
-    : isValidPositiveLedger(resolved.latestLedger)
-      ? resolved.latestLedger
-      : 0;
+  // H9: Never replace explicit minLedger: 0 with latestLedger
+  let minLedger =
+    resolved.minLedger === undefined
+      ? latestLedger
+      : isValidPositiveLedger(resolved.minLedger)
+        ? resolved.minLedger
+        : 0;
   let ledgerProvenanceInvalid = !isValidPositiveLedger(minLedger) || !isValidPositiveLedger(latestLedger);
 
   // C2: Verified SACs use trusted built-in SAC descriptors; never promote arbitrary external manifests.
@@ -129,8 +131,26 @@ export async function verifyManifest(
       networkPassphrase,
       rpcClient: client,
     });
-    if (code.latestLedger && (!latestLedger || code.latestLedger > latestLedger)) {
-      latestLedger = code.latestLedger;
+    if (!code.fromCache) {
+      const codeMin =
+        code.minLedger === undefined
+          ? isValidPositiveLedger(code.latestLedger)
+            ? code.latestLedger
+            : 0
+          : isValidPositiveLedger(code.minLedger)
+            ? code.minLedger
+            : 0;
+      if (!isValidPositiveLedger(code.latestLedger) || !isValidPositiveLedger(codeMin)) {
+        ledgerProvenanceInvalid = true;
+        minLedger = 0;
+      } else {
+        if (code.latestLedger > latestLedger) {
+          latestLedger = code.latestLedger;
+        }
+        if (!ledgerProvenanceInvalid && (minLedger === 0 || codeMin < minLedger)) {
+          minLedger = codeMin;
+        }
+      }
     }
 
     wasmInspection = inspectWasm(code.wasmBytes, {
@@ -185,14 +205,22 @@ export async function verifyManifest(
       rpcClient: client,
     });
 
+    const qMin =
+      quorumReport.minLedger === undefined
+        ? isValidPositiveLedger(quorumReport.latestLedger)
+          ? quorumReport.latestLedger
+          : 0
+        : isValidPositiveLedger(quorumReport.minLedger)
+          ? quorumReport.minLedger
+          : 0;
     if (quorumReport.latestLedger && (!latestLedger || quorumReport.latestLedger > latestLedger)) {
       latestLedger = quorumReport.latestLedger;
     }
-    if (!isValidPositiveLedger(quorumReport.minLedger) || !isValidPositiveLedger(quorumReport.latestLedger)) {
+    if (!isValidPositiveLedger(qMin) || !isValidPositiveLedger(quorumReport.latestLedger)) {
       ledgerProvenanceInvalid = true;
       minLedger = 0;
-    } else if (minLedger === 0 || quorumReport.minLedger < minLedger) {
-      minLedger = quorumReport.minLedger;
+    } else if (!ledgerProvenanceInvalid && (minLedger === 0 || qMin < minLedger)) {
+      minLedger = qMin;
     }
 
     if (quorumReport.status === 'revoked') {

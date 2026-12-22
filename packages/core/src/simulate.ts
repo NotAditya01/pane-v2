@@ -632,6 +632,18 @@ async function resolveDynamicSacContractIds(
 
   try {
     const resp = await client.getLedgerEntries(toQuery.map((q) => q.key));
+    // H9: Validate positive ledger provenance on dynamic SAC lookup before trusting verified_sac or confirmed_non_sac
+    const respMinValid =
+      resp.minLedger === undefined
+        ? isValidPositiveLedger(resp.latestLedger)
+        : isValidPositiveLedger(resp.minLedger);
+    if (!isValidPositiveLedger(resp.latestLedger) || !respMinValid) {
+      for (const q of toQuery) {
+        statusMap.set(q.contractId, 'unresolved');
+      }
+      return statusMap;
+    }
+
     for (const q of toQuery) {
       const raw = resp.byKey.get(q.b64);
       if (!raw) {
@@ -848,8 +860,42 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
-  // Pre-parse stateChanges & events to collect candidate contractIds for batched SAC resolution (M3)
-  const rawStateChanges = sim.stateChanges ?? [];
+  // H3: Strictly validate raw sim.stateChanges and sim.events containers BEFORE iterating
+  const rawStateChanges: RawSimulateStateChange[] = [];
+  if (sim.stateChanges !== undefined) {
+    if (!Array.isArray(sim.stateChanges)) {
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: 'Simulation stateChanges must be an array.',
+      });
+    } else {
+      for (const item of sim.stateChanges) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          malformedEvidence = true;
+          warnings.push({
+            code: 'MALFORMED_SIMULATION_XDR',
+            severity: 'HIGH',
+            message: 'Simulation stateChanges contains a non-object entry.',
+          });
+          continue;
+        }
+        const keyVal = (item as { key?: unknown }).key;
+        if (typeof keyVal !== 'string' || keyVal.trim().length === 0) {
+          malformedEvidence = true;
+          warnings.push({
+            code: 'MALFORMED_SIMULATION_XDR',
+            severity: 'HIGH',
+            message: 'Simulation stateChange entry is missing a non-empty string LedgerKey.',
+          });
+          continue;
+        }
+        rawStateChanges.push(item);
+      }
+    }
+  }
+
   const parsedStateChanges = rawStateChanges.map((sc) => ({
     sc,
     before: parseLedgerEntryDataStrict(sc.before),
@@ -871,19 +917,43 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   }
 
   const parsedDiagEvents: Array<{ raw: string; diag: xdr.DiagnosticEvent | null }> = [];
-  for (const evB64 of sim.events ?? []) {
-    try {
-      const diag = xdr.DiagnosticEvent.fromXdr(evB64, 'base64');
-      parsedDiagEvents.push({ raw: evB64, diag });
-      if (diag.inSuccessfulContractCall && diag.event.type.name === 'contract' && diag.event.contractId) {
-        const cid = StrKey.encodeContract(toUint8Array(diag.event.contractId.toBytes()));
-        const t0 = diag.event.body.v0.topics[0];
-        if (t0 && t0.type === 'scvSymbol' && t0.sym.toString() === 'transfer') {
-          candidateSacContracts.add(cid);
+  if (sim.events !== undefined) {
+    if (!Array.isArray(sim.events)) {
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: 'Simulation events must be an array.',
+      });
+    } else {
+      for (const evB64 of sim.events) {
+        if (typeof evB64 !== 'string') {
+          malformedEvidence = true;
+          warnings.push({
+            code: 'MALFORMED_SIMULATION_XDR',
+            severity: 'HIGH',
+            message: 'Simulation events contains a non-string entry.',
+          });
+          continue;
+        }
+        try {
+          const diag = xdr.DiagnosticEvent.fromXdr(evB64, 'base64');
+          parsedDiagEvents.push({ raw: evB64, diag });
+          if (
+            diag.inSuccessfulContractCall &&
+            diag.event.type.name === 'contract' &&
+            diag.event.contractId
+          ) {
+            const cid = StrKey.encodeContract(toUint8Array(diag.event.contractId.toBytes()));
+            const t0 = diag.event.body.v0.topics[0];
+            if (t0 && t0.type === 'scvSymbol' && t0.sym.toString() === 'transfer') {
+              candidateSacContracts.add(cid);
+            }
+          }
+        } catch {
+          parsedDiagEvents.push({ raw: evB64, diag: null });
         }
       }
-    } catch {
-      parsedDiagEvents.push({ raw: evB64, diag: null });
     }
   }
 

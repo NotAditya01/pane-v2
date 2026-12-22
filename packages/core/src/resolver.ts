@@ -5,6 +5,7 @@ import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   Cap85BeaconInfo,
+  GetLedgerEntriesResponse,
   PaneWarning,
   ResolvedContractExecutable,
   SorobanRpcClient,
@@ -151,6 +152,20 @@ function extractWasmHashFromTagVal(val: xdr.ScVal): string | null {
 }
 
 /**
+ * H9: Extracts strict minLedger provenance from a getLedgerEntries response.
+ * Never replaces an explicit `minLedger: 0` with `latestLedger`.
+ */
+function resolveResponseMinLedger(resp: GetLedgerEntriesResponse): number {
+  if (!isValidPositiveLedger(resp.latestLedger)) {
+    return 0;
+  }
+  if (resp.minLedger === undefined) {
+    return resp.latestLedger;
+  }
+  return isValidPositiveLedger(resp.minLedger) ? resp.minLedger : 0;
+}
+
+/**
  * Resolves a contract's §4.1 effective executable:
  *  1. Offline curated/supplied SAC verification first (zero RPC).
  *  2. `getLedgerEntries` for `ContractInstance` -> `Wasm(hash)` | `StellarAsset` |
@@ -220,12 +235,7 @@ export async function resolveContractExecutable(
   const instMax = isValidPositiveLedger(instanceResp.latestLedger)
     ? instanceResp.latestLedger
     : 0;
-  const instMin =
-    instanceResp.minLedger !== undefined
-      ? isValidPositiveLedger(instanceResp.minLedger)
-        ? instanceResp.minLedger
-        : 0
-      : instMax;
+  const instMin = resolveResponseMinLedger(instanceResp);
   let latestLedger = instMax;
   let minLedger = instMin;
 
@@ -267,12 +277,7 @@ export async function resolveContractExecutable(
     const tagKeyB64 = tagKey.toXdr('base64');
     const tagResp = await client.getLedgerEntries([tagKey]);
     const tagMax = isValidPositiveLedger(tagResp.latestLedger) ? tagResp.latestLedger : 0;
-    const tagMin =
-      tagResp.minLedger !== undefined
-        ? isValidPositiveLedger(tagResp.minLedger)
-          ? tagResp.minLedger
-          : 0
-        : tagMax;
+    const tagMin = resolveResponseMinLedger(tagResp);
     if (tagMax > latestLedger) {
       latestLedger = tagMax;
     }
@@ -384,6 +389,7 @@ export async function fetchContractCode(options: FetchContractCodeOptions): Prom
   wasmBytes: Uint8Array;
   fromCache: boolean;
   latestLedger?: number;
+  minLedger?: number;
 }> {
   const {
     wasmHash,
@@ -439,9 +445,12 @@ export async function fetchContractCode(options: FetchContractCodeOptions): Prom
   }
 
   cache.set(normalizedHash, wasmBytes);
+  const codeMax = isValidPositiveLedger(resp.latestLedger) ? resp.latestLedger : 0;
+  const codeMin = resolveResponseMinLedger(resp);
   return {
     wasmBytes: new Uint8Array(wasmBytes),
     fromCache: false,
-    latestLedger: resp.latestLedger,
+    latestLedger: codeMax,
+    minLedger: codeMin,
   };
 }
