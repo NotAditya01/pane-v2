@@ -242,11 +242,13 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
     }
 
     const resp = await client.getLedgerEntries(keys);
-    if (resp.latestLedger > latestLedger) {
-      latestLedger = resp.latestLedger;
+    const respMax = resp.latestLedger;
+    const respMin = resp.minLedger ?? resp.latestLedger;
+    if (respMax > latestLedger) {
+      latestLedger = respMax;
     }
-    if (resp.latestLedger > 0 && (minLedger === 0 || resp.latestLedger < minLedger)) {
-      minLedger = resp.latestLedger;
+    if (respMin > 0 && (minLedger === 0 || respMin < minLedger)) {
+      minLedger = respMin;
     }
 
     for (const curator of toFetch) {
@@ -296,6 +298,11 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
         } else {
           malformed = true;
         }
+      }
+
+      // H6: Inconsistent rotation metadata (RotatedAt without RotatedTo) must fail closed as indeterminate/malformed
+      if (rotatedAt !== null && rotatedTo === null) {
+        malformed = true;
       }
 
       stateByCurator.set(curator, {

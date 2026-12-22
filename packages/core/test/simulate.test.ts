@@ -12,6 +12,19 @@ const ROUTER_CONTRACT = StrKey.encodeContract(new Uint8Array(32).fill(0x33));
 const SPOOF_CONTRACT = StrKey.encodeContract(new Uint8Array(32).fill(0x44));
 const XLM_SAC = computeSacContractId({ code: 'XLM', isNative: true }, Networks.TESTNET);
 
+function makeSacBalanceKey(contractId: string, holder: string): string {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: Address.fromString(contractId).toScAddress(),
+      key: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol('Balance'),
+        Address.fromString(holder).toScVal(),
+      ]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  ).toXdr('base64');
+}
+
 function makeSacBalanceLedgerEntry(contractId: string, holder: string, amount: bigint): string {
   const entry = new xdr.LedgerEntry({
     lastModifiedLedgerSeq: 100,
@@ -139,9 +152,14 @@ describe('simulateDiff Lie Detector', () => {
       latestLedger: 1_000_000,
       minResourceFee: '12345',
       stateChanges: [
-        { type: 'updated', key: 'AAAA', before: beforeSac, after: afterSac },
+        {
+          type: 'updated',
+          key: makeSacBalanceKey(XLM_SAC, USER),
+          before: beforeSac,
+          after: afterSac,
+        },
       ],
-      results: [{ auth: [swapAuth] }],
+      results: [{ xdr: xdr.ScVal.scvVoid().toXdr('base64'), auth: [swapAuth] }],
       events: [verifiedTransferEvent, diagnosticNoise],
     });
 

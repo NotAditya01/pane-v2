@@ -1,4 +1,5 @@
-import { Networks } from '@stellar/stellar-sdk';
+import { Networks, extractBaseAddress } from '@stellar/stellar-sdk';
+import { decodeMuxedContract } from './cap84.js';
 import {
   formatAmount,
   formatBool,
@@ -13,6 +14,7 @@ import { createSorobanRpcClient } from './rpc.js';
 import {
   SAC_BUILTIN_FUNCTIONS,
   SAC_POSITIONAL_SPECS,
+  computeSacContractId,
   resolveVerifiedSacAsset,
 } from './sac.js';
 import { simulateDiff } from './simulate.js';
@@ -23,6 +25,7 @@ import type {
   DecodedRawArg,
   DecodedXdrPayload,
   DescriptorDocument,
+  FieldDescriptor,
   FormattedIntentSummary,
   FunctionDescriptor,
   PanePreview,
@@ -55,6 +58,31 @@ export interface FormatIntentOptions {
   sep48Spec?: Sep48Spec;
   networkPassphrase?: string;
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
+}
+
+const OUTPUT_AMOUNT_FIELD_RE =
+  /(?:^|_)(?:out|min_out|out_min|amount_out|expected_out|min_received|min_return|received|receive|output)(?:$|_)/i;
+const OUTPUT_AMOUNT_LABEL_RE =
+  /\b(?:min(?:imum)?\s*(?:out|received|return)|expected\s*out|receive(?:d)?|output)\b/i;
+
+function isOutputOrInformationalAmountField(field: FieldDescriptor): boolean {
+  const pathJoined = field.path.map(String).join('_');
+  return OUTPUT_AMOUNT_FIELD_RE.test(pathJoined) || OUTPUT_AMOUNT_LABEL_RE.test(field.label);
+}
+
+function normalizeRecipientAddress(addr: string): string {
+  if (addr.startsWith('M')) {
+    try {
+      return extractBaseAddress(addr);
+    } catch {
+      return addr;
+    }
+  }
+  if (addr.startsWith('W')) {
+    const dec = decodeMuxedContract(addr);
+    if (dec) return dec.contractId;
+  }
+  return addr;
 }
 
 function parseManifestDoc(
@@ -107,9 +135,9 @@ function buildRawFallbackSummary(params: {
 /**
  * Pure offline intent formatter (C3):
  * Resolves every descriptor field strictly through `field.path` + verified `Sep48FunctionSpec`
- * (or `SAC_POSITIONAL_SPECS` for built-in SAC functions), enforces runtime types, applies
- * formatters, exposes omitted parameter counts, and falls back to raw arguments on ANY
- * extraction or type failure. Performs zero network calls.
+ * (or `SAC_POSITIONAL_SPECS` for built-in SAC functions), validates arity including 0-arg calls,
+ * enforces runtime types, applies formatters, exposes omitted parameter counts, and falls back
+ * to raw arguments on ANY extraction or type failure. Performs zero network calls.
  */
 export function formatIntent(
   manifest: string | DescriptorDocument | null | undefined,
@@ -124,6 +152,7 @@ export function formatIntent(
   const functionName =
     options?.functionName ?? firstOp?.functionName ?? preimageInv?.functionName;
   const rawArgs = firstOp?.args ?? preimageInv?.args ?? [];
+  const hasDecodedInvocation = Boolean(firstOp || preimageInv);
 
   // C2: For verified SACs, ALWAYS use trusted built-in SAC descriptors and positional specs
   let fnDescriptor: FunctionDescriptor | undefined;
@@ -157,9 +186,9 @@ export function formatIntent(
   if (contractId) fields.push({ label: 'Contract', value: contractId });
   if (functionName) fields.push({ label: 'Function', value: functionName });
 
-  // When rawArgs exist, require a verified function spec and exact arity match (C3)
+  // C3: Always validate arity when a decoded invocation or function spec is present (including 0-arg calls!)
   let omittedParameterCount = 0;
-  if (rawArgs.length > 0) {
+  if (hasDecodedInvocation || fnSpec) {
     if (!fnSpec) {
       return buildRawFallbackSummary({
         contractId,
@@ -390,9 +419,36 @@ function collectDeclaredCalls(decoded: DecodedXdrPayload): DeclaredCallRef[] {
   return declared;
 }
 
+function normalizeDeltaAssetId(sc: BalanceDelta, networkPassphrase: string): string {
+  if (sc.assetContractId) return sc.assetContractId;
+  if (sc.asset === 'XLM' && !sc.assetIssuer) {
+    try {
+      return computeSacContractId({ code: 'XLM', isNative: true }, networkPassphrase);
+    } catch {
+      return 'XLM';
+    }
+  }
+  if (sc.assetSymbol && sc.assetIssuer) {
+    try {
+      return computeSacContractId(
+        { code: sc.assetSymbol, issuer: sc.assetIssuer },
+        networkPassphrase,
+      );
+    } catch {
+      return sc.asset;
+    }
+  }
+  return sc.asset;
+}
+
 /**
- * H2: Reconciles actual normalized simulation balance deltas against expected spending intent
- * derived from the verified descriptor paths + transaction arguments (exact bigint arithmetic).
+ * H2: Aggregate, payer-bound spending & recipient reconciliation:
+ *  - Binds expected spending to ONE specific payer (strictly `fnDescriptor.auth`; withholds
+ *    `verified` if spending authority cannot be established).
+ *  - Separates spending fields from expected output / informational amounts.
+ *  - Aggregates ALL debits per `(payer, normalizedAsset)` BEFORE comparing against declared bounds.
+ *  - Flags unexpected contract-account debits (never silently skips `C...` debits).
+ *  - Reconciles recipients for built-in SAC `transfer` calls.
  */
 function reconcileSpendingIntent(params: {
   stateChanges: BalanceDelta[];
@@ -403,10 +459,8 @@ function reconcileSpendingIntent(params: {
   contractId?: string;
   functionName?: string;
   isSac: boolean;
-  sourceAccount?: string;
   networkPassphrase: string;
-  extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
-}): PaneWarning[] {
+}): { warnings: PaneWarning[]; intentMismatch: boolean; unreconciled: boolean } {
   const {
     stateChanges,
     fnDescriptor,
@@ -416,55 +470,84 @@ function reconcileSpendingIntent(params: {
     contractId,
     functionName,
     isSac,
-    sourceAccount,
     networkPassphrase,
-    extraSacAssets,
   } = params;
 
   const debits = stateChanges.filter((sc) => sc.delta < 0n);
+  const credits = stateChanges.filter((sc) => sc.delta > 0n);
   if (debits.length === 0) {
-    return [];
+    return { warnings: [], intentMismatch: false, unreconciled: false };
   }
 
-  // Non-spending built-in SAC calls (approve, trust) should not debit user balances
+  // Non-spending built-in SAC calls (approve, trust) should not debit balances
   if (isSac && (functionName === 'approve' || functionName === 'trust')) {
-    return [
-      {
-        code: 'INTENT_MISMATCH',
-        severity: 'HIGH',
-        message: `SAC "${functionName}" unexpectedly debited ${debits.length} balance(s) during simulation.`,
-        details: { debits: debits.map((d) => ({ account: d.account, asset: d.asset, delta: d.delta.toString() })) },
-      },
-    ];
+    return {
+      warnings: [
+        {
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC "${functionName}" unexpectedly debited ${debits.length} balance(s) during simulation.`,
+          details: {
+            debits: debits.map((d) => ({
+              account: d.account,
+              asset: d.asset,
+              delta: d.delta.toString(),
+            })),
+          },
+        },
+      ],
+      intentMismatch: true,
+      unreconciled: false,
+    };
   }
 
   if (!fnDescriptor || !fnSpec || rawArgs.length !== fnSpec.inputs.length) {
-    return [
-      {
-        code: 'INTENT_UNRECONCILED_SPENDING',
-        severity: 'HIGH',
-        message: `Simulation debited ${debits.length} balance(s), but no verified descriptor spec was available to reconcile expected spending.`,
-      },
-    ];
+    return {
+      warnings: [
+        {
+          code: 'INTENT_UNRECONCILED_SPENDING',
+          severity: 'HIGH',
+          message: `Simulation debited ${debits.length} balance(s), but no verified descriptor spec was available to reconcile expected spending.`,
+        },
+      ],
+      intentMismatch: false,
+      unreconciled: true,
+    };
   }
 
   const scVals = rawArgs.map((a) => a.scVal);
-  const expectedPayers = new Set<string>();
-  if (sourceAccount) expectedPayers.add(sourceAccount);
+
+  // H2: Bind expected spending strictly to the descriptor's `auth` payer; if absent, withhold verified
+  let expectedPayer: string | null = null;
   if (fnDescriptor.auth) {
     const authExt = extractValueAtPath(fnDescriptor.auth, scVals, fnSpec.inputs, structs, false);
     if (authExt.status === 'ok' && authExt.value.type === 'scvAddress') {
-      expectedPayers.add(scAddressToAuthorizerBase(authExt.value.address));
+      expectedPayer = scAddressToAuthorizerBase(authExt.value.address);
     }
   }
+  if (!expectedPayer) {
+    return {
+      warnings: [
+        {
+          code: 'INTENT_UNRECONCILED_SPENDING',
+          severity: 'HIGH',
+          message: `Spending authority could not be established for "${functionName ?? ''}" (missing or unresolvable descriptor auth path).`,
+        },
+      ],
+      intentMismatch: false,
+      unreconciled: true,
+    };
+  }
 
-  // Build map of expected max outflow per asset identifier (contractId OR classic code:issuer OR XLM)
-  const expectedOutflowByAsset = new Map<string, bigint>();
-  let hasAmountField = false;
+  // H2: Build expected max spend per normalized asset, EXCLUDING output / informational amounts
+  const expectedSpendByAsset = new Map<string, bigint>();
+  let hasSpendingAmountField = false;
 
   for (const field of fnDescriptor.fields ?? []) {
     if (field.format !== 'amount') continue;
-    hasAmountField = true;
+    if (isOutputOrInformationalAmountField(field)) continue;
+
+    hasSpendingAmountField = true;
     const ext = extractValueAtPath(field.path, scVals, fnSpec.inputs, structs, true);
     if (ext.status !== 'ok') continue;
     const amount = scValToBigIntSafe(ext.value);
@@ -479,80 +562,127 @@ function reconcileSpendingIntent(params: {
     }
     if (!tokenContractId) continue;
 
-    const addBound = (key: string) => {
-      const prev = expectedOutflowByAsset.get(key) ?? 0n;
-      expectedOutflowByAsset.set(key, prev + amount);
-    };
-    addBound(tokenContractId);
-
-    const sacMeta = resolveVerifiedSacAsset(tokenContractId, networkPassphrase, extraSacAssets);
-    if (sacMeta) {
-      addBound(sacMeta.issuer ? `${sacMeta.symbol}:${sacMeta.issuer}` : sacMeta.symbol);
-    }
+    const prev = expectedSpendByAsset.get(tokenContractId) ?? 0n;
+    expectedSpendByAsset.set(tokenContractId, prev + amount);
   }
 
-  if (!hasAmountField) {
-    return [
-      {
-        code: 'INTENT_MISMATCH',
-        severity: 'HIGH',
-        message: `Simulation debited ${debits.length} balance(s), but descriptor for "${functionName ?? ''}" declares no spending amount fields.`,
-      },
-    ];
+  if (!hasSpendingAmountField) {
+    return {
+      warnings: [
+        {
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `Simulation debited ${debits.length} balance(s), but descriptor for "${functionName ?? ''}" declares no spending amount fields.`,
+        },
+      ],
+      intentMismatch: true,
+      unreconciled: false,
+    };
   }
 
   const warnings: PaneWarning[] = [];
+  let intentMismatch = false;
+
+  // H2: Aggregate ALL debits per (account, normalizedAsset) BEFORE comparing limits
+  // Never silently skip contract-account (`C...`) debits!
+  const aggregatedDebits = new Map<
+    string,
+    { account: string; assetKey: string; assetLabel: string; totalOutflow: bigint }
+  >();
 
   for (const debit of debits) {
+    const assetKey = normalizeDeltaAssetId(debit, networkPassphrase);
+    const mapKey = `${debit.account}::${assetKey}`;
+    const existing = aggregatedDebits.get(mapKey);
     const outflow = -debit.delta;
-
-    // Only check unexpected payer if we have known expected payers and the debit isn't from one of them
-    // Note: ignore pool/contract outflows (C... addresses) unless the contract itself is the expected payer
-    const isUserAccountDebit = debit.account.startsWith('G') || expectedPayers.has(debit.account);
-    if (!isUserAccountDebit) {
-      continue;
-    }
-
-    if (expectedPayers.size > 0 && !expectedPayers.has(debit.account)) {
-      warnings.push({
-        code: 'INTENT_MISMATCH',
-        severity: 'HIGH',
-        message: `Unexpected payer ${debit.account} debited ${outflow.toString(10)} of ${debit.asset}.`,
-        details: { account: debit.account, asset: debit.asset, outflow: outflow.toString(10) },
+    if (existing) {
+      existing.totalOutflow += outflow;
+    } else {
+      aggregatedDebits.set(mapKey, {
+        account: debit.account,
+        assetKey,
+        assetLabel: debit.asset,
+        totalOutflow: outflow,
       });
-      continue;
     }
+  }
 
-    const expectedMax =
-      (debit.assetContractId ? expectedOutflowByAsset.get(debit.assetContractId) : undefined) ??
-      expectedOutflowByAsset.get(debit.asset);
-
-    if (expectedMax === undefined) {
+  for (const agg of aggregatedDebits.values()) {
+    if (agg.account !== expectedPayer) {
+      intentMismatch = true;
       warnings.push({
         code: 'INTENT_MISMATCH',
         severity: 'HIGH',
-        message: `Unexpected asset drain: ${debit.account} debited ${outflow.toString(10)} of undeclared asset ${debit.asset}.`,
-        details: { account: debit.account, asset: debit.asset, outflow: outflow.toString(10) },
-      });
-      continue;
-    }
-
-    if (outflow > expectedMax) {
-      warnings.push({
-        code: 'INTENT_MISMATCH',
-        severity: 'HIGH',
-        message: `Excess debit detected for ${debit.asset}: simulated outflow ${outflow.toString(10)} exceeds declared maximum ${expectedMax.toString(10)}.`,
+        message: `Unexpected payer ${agg.account} debited ${agg.totalOutflow.toString(10)} of ${agg.assetLabel} (expected payer ${expectedPayer}).`,
         details: {
-          account: debit.account,
-          asset: debit.asset,
-          simulatedOutflow: outflow.toString(10),
+          account: agg.account,
+          expectedPayer,
+          asset: agg.assetLabel,
+          outflow: agg.totalOutflow.toString(10),
+        },
+      });
+      continue;
+    }
+
+    const expectedMax = expectedSpendByAsset.get(agg.assetKey);
+    if (expectedMax === undefined) {
+      intentMismatch = true;
+      warnings.push({
+        code: 'INTENT_MISMATCH',
+        severity: 'HIGH',
+        message: `Unexpected asset drain: ${agg.account} debited ${agg.totalOutflow.toString(10)} of undeclared asset ${agg.assetLabel}.`,
+        details: {
+          account: agg.account,
+          asset: agg.assetLabel,
+          outflow: agg.totalOutflow.toString(10),
+        },
+      });
+      continue;
+    }
+
+    if (agg.totalOutflow > expectedMax) {
+      intentMismatch = true;
+      warnings.push({
+        code: 'INTENT_MISMATCH',
+        severity: 'HIGH',
+        message: `Excess debit detected for ${agg.assetLabel}: aggregated outflow ${agg.totalOutflow.toString(10)} exceeds declared maximum ${expectedMax.toString(10)}.`,
+        details: {
+          account: agg.account,
+          asset: agg.assetLabel,
+          simulatedOutflow: agg.totalOutflow.toString(10),
           declaredMax: expectedMax.toString(10),
         },
       });
     }
   }
 
-  return warnings;
+  // H2: Reconcile explicit destination semantics for SAC `transfer(from, to, amount)`
+  if (isSac && functionName === 'transfer' && contractId) {
+    const toExt = extractValueAtPath(['to'], scVals, fnSpec.inputs, structs, false);
+    if (toExt.status === 'ok' && toExt.value.type === 'scvAddress') {
+      const expectedRecipient = normalizeRecipientAddress(scAddressToStrKey(toExt.value.address));
+      const assetCredits = credits.filter(
+        (c) => normalizeDeltaAssetId(c, networkPassphrase) === contractId,
+      );
+      for (const credit of assetCredits) {
+        if (normalizeRecipientAddress(credit.account) !== expectedRecipient) {
+          intentMismatch = true;
+          warnings.push({
+            code: 'INTENT_MISMATCH',
+            severity: 'HIGH',
+            message: `SAC transfer credited unexpected recipient ${credit.account} instead of declared recipient ${expectedRecipient}.`,
+            details: {
+              actualRecipient: credit.account,
+              expectedRecipient,
+              amount: credit.delta.toString(10),
+            },
+          });
+        }
+      }
+    }
+  }
+
+  return { warnings, intentMismatch, unreconciled: false };
 }
 
 /**
@@ -561,12 +691,13 @@ function reconcileSpendingIntent(params: {
  *  2. Resolves primary contract executable (§4.1 Wasm / SAC / CAP-85 ExternalRef).
  *  3. C2: For verified SACs, uses trusted built-in SAC descriptors and ignores external manifests.
  *  4. Verifies manifest (Wasm inspector + 3-layer validator + invoked function coverage H8 + quorum).
- *  5. Simulates transaction (with mode selection H4), detects upgrades (H5) & malformed XDR (H6).
- *  6. H9: Re-reads executable & quorum when simulation ran at a newer ledger (bounded 1 retry).
- *  7. H2: Reconciles simulation balance deltas against declared spending intent.
- *  8. H3: Requires successful, complete simulation without restorePreamble before returning `verified`.
- *  9. C3 & H8: Renders intent strictly via path/spec extraction and forces raw fallback for
- *     revoked, mismatched, stale, or unverified manifests.
+ *  5. Simulates transaction (with mode selection & `currentLedger` H4), validates structural completeness (H3),
+ *     detects upgrades (H5) & malformed XDR (H6).
+ *  6. H9: Enforces snapshot freshness & executable consistency across initial, verification, simulation,
+ *     and post-simulation reads (rejects regressing ledgers & stale rechecks).
+ *  7. H2: Reconciles aggregate, payer-bound simulation balance deltas & recipients against declared intent.
+ *  8. C3 & H8: Renders intent strictly via path/spec extraction only when final policy permits it;
+ *     forces raw fallback on revoked, intent_mismatch, stale, or unverified states.
  */
 export async function buildPreview(options: BuildPreviewOptions): Promise<PanePreview> {
   const {
@@ -582,6 +713,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     skipSimulation = false,
     skipWasmInspect = false,
     extraSacAssets,
+    currentLedger,
     distantExpiryLedgers,
   } = options;
 
@@ -669,7 +801,24 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     warnings.push(...resolvedContract.warnings);
   }
 
-  // Run simulation Lie Detector unless skipped
+  // H9: Use verification.effectiveWasmHash as authoritative target & check consistency with initial resolve
+  let snapshotStale = false;
+  const authoritativeWasmHash =
+    verification?.effectiveWasmHash ?? resolvedContract?.effectiveWasmHash;
+  if (
+    resolvedContract?.effectiveWasmHash &&
+    verification?.effectiveWasmHash &&
+    resolvedContract.effectiveWasmHash !== verification.effectiveWasmHash
+  ) {
+    snapshotStale = true;
+    warnings.push({
+      code: 'STALE_ATTESTATION',
+      severity: 'MEDIUM',
+      message: `Executable hash drifted between initial resolution (${resolvedContract.effectiveWasmHash}) and manifest verification (${verification.effectiveWasmHash}).`,
+    });
+  }
+
+  // Run simulation Lie Detector unless skipped (H4: forward currentLedger for offline preimages)
   let simulation: SimulateDiffResult | undefined;
   if (!skipSimulation) {
     const declaredCalls = collectDeclaredCalls(raw);
@@ -683,41 +832,63 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
       declaredCalls,
       verifiedSacContractIds,
       extraSacAssets,
+      currentLedger,
       distantExpiryLedgers,
     });
     warnings.push(...simulation.warnings);
   }
 
-  // H9: Snapshot consistency check — if simulation ran at a newer ledger than executable/quorum reads,
-  // perform a bounded 1-retry re-read of executable and quorum keys!
-  let snapshotStale = false;
+  // H9: Snapshot freshness & ledger monotonicity check across verification & simulation
   let postSimQuorumStatus = verification?.quorumReport?.status;
   if (
     simulation &&
     simulation.latestLedger > 0 &&
     primaryContractId &&
     !isVerifiedSac &&
-    resolvedContract?.effectiveWasmHash
+    authoritativeWasmHash
   ) {
-    const preReadLedger = Math.min(
-      resolvedContract.minLedger ?? resolvedContract.latestLedger ?? simulation.latestLedger,
-      verification?.minLedger ?? simulation.latestLedger,
-    );
-    if (preReadLedger > 0 && simulation.latestLedger > preReadLedger) {
+    const preLedgers = [
+      resolvedContract?.minLedger,
+      resolvedContract?.latestLedger,
+      verification?.minLedger,
+      verification?.latestLedger,
+    ].filter((n): n is number => typeof n === 'number' && n > 0);
+
+    const preMinLedger = preLedgers.length > 0 ? Math.min(...preLedgers) : 0;
+    const preMaxLedger = preLedgers.length > 0 ? Math.max(...preLedgers) : 0;
+
+    // H9: Reject regressing ledger observations (simulationLedger < verificationLedger)
+    if (preMaxLedger > 0 && simulation.latestLedger < preMaxLedger) {
+      snapshotStale = true;
+      warnings.push({
+        code: 'STALE_ATTESTATION',
+        severity: 'MEDIUM',
+        message: `Regressing ledger observation: simulation ran at ledger #${simulation.latestLedger}, older than verification ledger #${preMaxLedger}.`,
+      });
+    } else if (preMinLedger > 0 && simulation.latestLedger > preMinLedger) {
       try {
         const recheckExec = await resolveContractExecutable({
           contractId: primaryContractId,
           networkPassphrase,
           rpcClient: client,
-          expectedWasmHash: resolvedContract.effectiveWasmHash,
+          expectedWasmHash: authoritativeWasmHash,
           extraSacAssets,
         });
-        if (recheckExec.stale || recheckExec.effectiveWasmHash !== resolvedContract.effectiveWasmHash) {
+        const execRecheckMin = recheckExec.minLedger ?? recheckExec.latestLedger ?? 0;
+
+        if (
+          recheckExec.stale ||
+          recheckExec.effectiveWasmHash !== authoritativeWasmHash ||
+          execRecheckMin < simulation.latestLedger
+        ) {
           snapshotStale = true;
           warnings.push({
             code: 'STALE_ATTESTATION',
             severity: 'MEDIUM',
-            message: `Contract executable changed between verification (ledger #${preReadLedger}) and simulation (ledger #${simulation.latestLedger}).`,
+            message:
+              execRecheckMin < simulation.latestLedger
+                ? `Post-simulation executable recheck (ledger #${execRecheckMin}) is older than simulation ledger #${simulation.latestLedger}.`
+                : `Contract executable changed between verification (ledger #${preMinLedger}) and simulation (ledger #${simulation.latestLedger}).`,
           });
         } else if (
           verification?.manifestHash &&
@@ -726,7 +897,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
           registryContractId
         ) {
           const recheckQuorum = await checkQuorum({
-            wasmHash: resolvedContract.effectiveWasmHash,
+            wasmHash: authoritativeWasmHash,
             descriptorSha256: verification.manifestHash,
             curators,
             threshold: quorum,
@@ -734,18 +905,37 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             networkPassphrase,
             rpcClient: client,
           });
+          const quorumRecheckMin = recheckQuorum.minLedger ?? recheckQuorum.latestLedger ?? 0;
           postSimQuorumStatus = recheckQuorum.status;
-          if (verification) {
-            verification = { ...verification, quorumReport: recheckQuorum };
-          }
+
+          // H8: Synchronize nested verification status with post-simulation rechecked quorum
           if (recheckQuorum.status === 'revoked') {
+            verification = { ...verification, status: 'revoked', quorumReport: recheckQuorum };
             warnings.push({
               code: 'REVOKED_DESCRIPTOR',
               severity: 'HIGH',
               message: `Descriptor was revoked by curator ${recheckQuorum.revokingCurator ?? 'unknown'} before simulation ledger #${simulation.latestLedger}.`,
             });
-          } else if (recheckQuorum.status !== 'verified') {
+          } else if (recheckQuorum.status === 'mismatch') {
+            verification = { ...verification, status: 'mismatch', quorumReport: recheckQuorum };
+            warnings.push({
+              code: 'DESCRIPTOR_HASH_MISMATCH',
+              severity: 'HIGH',
+              message: `Post-simulation quorum recheck found digest mismatch from curator ${recheckQuorum.mismatchCurator ?? 'unknown'} (${recheckQuorum.actualSha256 ?? 'unknown'}).`,
+            });
+          } else if (quorumRecheckMin < simulation.latestLedger) {
+            verification = { ...verification, status: 'stale', quorumReport: recheckQuorum };
             snapshotStale = true;
+            warnings.push({
+              code: 'STALE_ATTESTATION',
+              severity: 'MEDIUM',
+              message: `Post-simulation quorum recheck (ledger #${quorumRecheckMin}) is older than simulation ledger #${simulation.latestLedger}.`,
+            });
+          } else if (recheckQuorum.status !== 'verified') {
+            verification = { ...verification, status: 'unverified', quorumReport: recheckQuorum };
+            snapshotStale = true;
+          } else {
+            verification = { ...verification, quorumReport: recheckQuorum };
           }
         }
       } catch {
@@ -761,6 +951,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
 
   // Reconcile simulation reality vs declared intent (H2 + H5 + H6)
   let intentMismatch = false;
+  let unreconciledSpending = false;
   if (simulation) {
     if (simulation.unexpectedCalls.length > 0) {
       intentMismatch = true;
@@ -781,7 +972,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
       });
     }
 
-    // H2: Reconcile actual balance deltas against expected spending intent
+    // H2: Aggregate, payer-bound spending & recipient reconciliation
     const activeFnDescriptor = isVerifiedSac
       ? primaryFunctionName
         ? SAC_BUILTIN_FUNCTIONS[primaryFunctionName]
@@ -800,7 +991,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
         : undefined;
 
     if (activeFnDescriptor && activeFnSpec) {
-      const spendWarnings = reconcileSpendingIntent({
+      const recon = reconcileSpendingIntent({
         stateChanges: simulation.stateChanges,
         fnDescriptor: activeFnDescriptor,
         fnSpec: activeFnSpec,
@@ -809,20 +1000,17 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
         contractId: primaryContractId,
         functionName: primaryFunctionName,
         isSac: isVerifiedSac,
-        sourceAccount: firstOp?.effectiveSource ?? raw.sourceAccount,
         networkPassphrase,
-        extraSacAssets,
       });
-      if (spendWarnings.length > 0) {
-        warnings.push(...spendWarnings);
-        if (spendWarnings.some((w) => w.code === 'INTENT_MISMATCH')) {
-          intentMismatch = true;
-        }
+      if (recon.warnings.length > 0) {
+        warnings.push(...recon.warnings);
       }
+      if (recon.intentMismatch) intentMismatch = true;
+      if (recon.unreconciled) unreconciledSpending = true;
     }
   }
 
-  // H3: Transaction-level `verified` requires successful, complete simulation without restorePreamble or malformed XDR
+  // H3: Transaction-level `verified` requires structurally valid, successful simulation
   const simulationSufficientForVerified = Boolean(
     !skipSimulation &&
       simulation &&
@@ -850,6 +1038,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   } else if (snapshotStale || verification?.status === 'stale' || resolvedContract?.stale) {
     status = 'stale';
   } else if (
+    !unreconciledSpending &&
     simulationSufficientForVerified &&
     ((verification?.status === 'verified' && !verification.quorumReport?.indeterminate) ||
       sacMethodSupported)
@@ -859,10 +1048,11 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     status = 'unverified';
   }
 
-  // C3 & H8: Only pass validated trusted manifest into formatIntent(); force raw fallback for
-  // revoked, mismatched, stale, or unverified manifests!
+  // C3 & H8: Render descriptor-derived signing content ONLY when final policy permits it.
+  // Force raw fallback for revoked, intent_mismatch, stale, and unverified states!
+  const finalPolicyPermitsDescribed = status === 'verified';
   const trustedManifestForRender =
-    !isVerifiedSac && verification?.status === 'verified' && status !== 'revoked' && status !== 'stale'
+    finalPolicyPermitsDescribed && !isVerifiedSac && verification?.status === 'verified'
       ? verification.validation.document
       : null;
 
@@ -870,7 +1060,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     contractId: primaryContractId,
     functionName: primaryFunctionName,
     decoded: raw,
-    isSac: isVerifiedSac && sacMethodSupported,
+    isSac: finalPolicyPermitsDescribed && isVerifiedSac && sacMethodSupported,
     sacMetadata: resolvedContract?.sacMetadata,
     sep48Spec: verification?.wasmInspection?.sep48Spec,
     networkPassphrase,
@@ -895,7 +1085,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     authTree: simulation?.authTree ?? [],
     warnings,
     manifestHash: verification?.manifestHash,
-    effectiveWasmHash: verification?.effectiveWasmHash ?? resolvedContract?.effectiveWasmHash,
+    effectiveWasmHash: authoritativeWasmHash,
     upgradeability: verification?.upgradeability ?? resolvedContract?.upgradeability,
     beacon: verification?.beacon ?? resolvedContract?.beacon,
     quorumReport: verification?.quorumReport,

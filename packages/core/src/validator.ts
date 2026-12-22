@@ -221,19 +221,19 @@ function validateSchemaField(val: unknown, loc: string, issues: ValidationIssue[
   }
 
   if (fmt === 'bool') {
-    if (typeof val.true !== 'string' || !isPrintableAscii(val.true)) {
+    if (typeof val.true !== 'string' || val.true.length < 1 || !isPrintableAscii(val.true)) {
       issues.push({
         layer: 2,
         code: 'SCHEMA_VALIDATION_ERROR',
-        message: `${loc}/true must be a printable ASCII string when format is "bool"`,
+        message: `${loc}/true must be a non-empty printable ASCII string when format is "bool"`,
         path: `${loc}/true`,
       });
     }
-    if (typeof val.false !== 'string' || !isPrintableAscii(val.false)) {
+    if (typeof val.false !== 'string' || val.false.length < 1 || !isPrintableAscii(val.false)) {
       issues.push({
         layer: 2,
         code: 'SCHEMA_VALIDATION_ERROR',
-        message: `${loc}/false must be a printable ASCII string when format is "bool"`,
+        message: `${loc}/false must be a non-empty printable ASCII string when format is "bool"`,
         path: `${loc}/false`,
       });
     }

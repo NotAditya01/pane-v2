@@ -135,6 +135,7 @@ export function createSorobanRpcClient(
       const allEntries: RawLedgerEntryResult[] = [];
       const byKey = new Map<string, RawLedgerEntryResult>();
       let latestLedger = 0;
+      let minLedger = 0;
 
       for (let i = 0; i < uniqueBase64.length; i += MAX_KEYS_PER_RPC_BATCH) {
         const chunk = uniqueBase64.slice(i, i + MAX_KEYS_PER_RPC_BATCH);
@@ -143,8 +144,13 @@ export function createSorobanRpcClient(
           entries?: RawLedgerEntryResult[] | null;
         }>('getLedgerEntries', { keys: chunk });
 
-        if (typeof res.latestLedger === 'number' && res.latestLedger > latestLedger) {
-          latestLedger = res.latestLedger;
+        if (typeof res.latestLedger === 'number' && res.latestLedger > 0) {
+          if (res.latestLedger > latestLedger) {
+            latestLedger = res.latestLedger;
+          }
+          if (minLedger === 0 || res.latestLedger < minLedger) {
+            minLedger = res.latestLedger;
+          }
         }
         for (const entry of res.entries ?? []) {
           allEntries.push(entry);
@@ -152,7 +158,7 @@ export function createSorobanRpcClient(
         }
       }
 
-      return { latestLedger, entries: allEntries, byKey };
+      return { latestLedger, minLedger: minLedger || latestLedger, entries: allEntries, byKey };
     },
 
     async simulateTransaction(

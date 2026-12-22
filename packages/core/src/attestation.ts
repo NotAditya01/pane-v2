@@ -47,6 +47,22 @@ export class AttestationCache {
 
 export const defaultAttestationCache = new AttestationCache();
 
+const providerInstanceIds = new WeakMap<AttestationProvider, number>();
+let nextProviderInstanceId = 1;
+
+function getProviderCacheScope(provider: AttestationProvider, explicitScope?: string): string {
+  const parts: string[] = [];
+  if (explicitScope) parts.push(explicitScope);
+  if (provider.cacheScope) parts.push(provider.cacheScope);
+  let id = providerInstanceIds.get(provider);
+  if (id === undefined) {
+    id = nextProviderInstanceId++;
+    providerInstanceIds.set(provider, id);
+  }
+  parts.push(`provider#${id}`);
+  return parts.join('|');
+}
+
 export interface VerifyAttestationOptions {
   wasmHash: string;
   descriptorSha256: string;
@@ -89,7 +105,8 @@ export async function verifyAttestation(
 
   const expectedHex = descriptorSha256.toLowerCase();
   const trustedSet = new Set(trustedCurators);
-  const scopePrefix = opts.cacheScope ? `${opts.cacheScope}:` : '';
+  // M7: Always scope cache entries by provider instance + network/registry scope so distinct providers never collide.
+  const scopePrefix = `${getProviderCacheScope(provider, opts.cacheScope)}:`;
   const cacheKey = `${scopePrefix}${wasmHash.toLowerCase()}:${expectedHex}:${curators.join(',')}:${trustedCurators.join(',')}`;
 
   if (!skipCache) {

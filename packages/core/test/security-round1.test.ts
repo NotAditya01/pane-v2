@@ -109,9 +109,27 @@ function makeAttestationVal(sha256Hex: string, ledger: number, revoked = false):
   ]);
 }
 
+const VOID_SCVAL_XDR = xdr.ScVal.scvVoid().toXdr('base64');
+
+function makeSacBalanceKey(contractId: string, holder: string): string {
+  return xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: Address.fromString(contractId).toScAddress(),
+      key: xdr.ScVal.scvVec([
+        xdr.ScVal.scvSymbol('Balance'),
+        Address.fromString(holder).toScVal(),
+      ]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  ).toXdr('base64');
+}
+
 function makeMockRpc(
   store: Record<string, string>,
-  simResult: RawSimulateTransactionResult = { latestLedger: 700_000, results: [{ auth: [] }] },
+  simResult: RawSimulateTransactionResult = {
+    latestLedger: 700_000,
+    results: [{ xdr: VOID_SCVAL_XDR, auth: [] }],
+  },
   ledgerSeq = 700_000,
 ): SorobanRpcClient {
   return {
@@ -278,7 +296,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
       xdr: tx.toXDR(),
       networkPassphrase: Networks.TESTNET,
       manifest: evilManifest,
-      rpcClient: makeMockRpc({}, { latestLedger: 700_000, results: [{ auth: [] }] }),
+      rpcClient: makeMockRpc({}, { latestLedger: 700_000, results: [{ xdr: VOID_SCVAL_XDR, auth: [] }] }),
     });
 
     expect(preview.status).toBe('verified');
@@ -400,11 +418,11 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
       registryContractId: REGISTRY_ID,
       rpcClient: makeMockRpc(store, {
         latestLedger: 700_000,
-        results: [{ auth: [] }],
+        results: [{ xdr: VOID_SCVAL_XDR, auth: [] }],
         stateChanges: [
           {
             type: 'updated',
-            key: '',
+            key: makeSacBalanceKey(XLM_SAC, USER),
             before: makeSacBalanceEntry(XLM_SAC, USER, 200_000_000n),
             after: makeSacBalanceEntry(XLM_SAC, USER, 100_000_000n), // -10 XLM!
           },
@@ -423,11 +441,11 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
       registryContractId: REGISTRY_ID,
       rpcClient: makeMockRpc(store, {
         latestLedger: 700_000,
-        results: [{ auth: [] }],
+        results: [{ xdr: VOID_SCVAL_XDR, auth: [] }],
         stateChanges: [
           {
             type: 'updated',
-            key: '',
+            key: makeSacBalanceKey(USDC_SAC, USER),
             before: makeSacBalanceEntry(USDC_SAC, USER, 50_000_000n),
             after: makeSacBalanceEntry(USDC_SAC, USER, 40_000_000n),
           },
@@ -575,12 +593,20 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
         ext: xdr.LedgerEntryExt.v0(),
       }).toXdr('base64');
 
+    const tlKey = xdr.LedgerKey.trustline(
+      new xdr.LedgerKeyTrustLine({
+        accountId: xdr.PublicKey.publicKeyTypeEd25519(StrKey.decodeEd25519PublicKey(USER)),
+        asset: issuedXlmAsset,
+      }),
+    ).toXdr('base64');
+
     const tlDiff = await simulateDiff({
       xdr: 'DUMMY',
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, {
         latestLedger: 100,
-        stateChanges: [{ type: 'updated', key: '', before: makeTl(100n), after: makeTl(99n) }],
+        results: [{ xdr: VOID_SCVAL_XDR, auth: [] }],
+        stateChanges: [{ type: 'updated', key: tlKey, before: makeTl(100n), after: makeTl(99n) }],
       }),
     });
     expect(tlDiff.stateChanges[0]?.formattedDelta).toContain(ISSUER);

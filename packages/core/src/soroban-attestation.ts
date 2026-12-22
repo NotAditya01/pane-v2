@@ -116,6 +116,8 @@ export function createSorobanAttestationProvider(
   }
 
   return {
+    cacheScope: `${networkPassphrase}:${contractId}:${rpcUrl}`,
+
     async getAttestation(wasmHash: string, curator: string): Promise<OnChainAttestation | null> {
       if (!isHex32(wasmHash)) return null;
       const retval = await callReadOnly(

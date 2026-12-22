@@ -150,6 +150,8 @@ export interface AttestationVerificationResult {
 export interface AttestationProvider {
   getAttestation(wasmHash: string, curator: string): Promise<OnChainAttestation | null>;
   isHashRevoked(curator: string, descriptorSha256: string): Promise<boolean>;
+  /** Optional stable scope identifier (e.g., network + registry contract ID) for cache isolation (M7). */
+  cacheScope?: string;
 }
 
 // --- Security Risk Flags ---
@@ -421,6 +423,8 @@ export interface RawLedgerEntryResult {
 
 export interface GetLedgerEntriesResponse {
   latestLedger: number;
+  /** Minimum latestLedger observed across chunked RPC requests (H9). */
+  minLedger?: number;
   entries: RawLedgerEntryResult[];
   byKey: Map<string, RawLedgerEntryResult>;
 }
@@ -712,6 +716,8 @@ export interface BuildPreviewOptions {
   skipSimulation?: boolean;
   skipWasmInspect?: boolean;
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
+  /** Reference ledger for offline preimage / distant-expiry checks (H4). */
+  currentLedger?: number;
   distantExpiryLedgers?: number;
 }
 

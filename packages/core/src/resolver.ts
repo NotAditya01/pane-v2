@@ -201,10 +201,11 @@ export async function resolveContractExecutable(
     throw new Error(`Unexpected ledger entry type "${entryData.type}" for ContractInstance.`);
   }
 
-  // Validate decoded identity matches requested contract & instance key (H6)
+  // Validate decoded identity and durability match requested contract & instance key (H6/M3)
   if (
     scAddressToStrKey(entryData.contractData.contract) !== contractId ||
-    entryData.contractData.key.type !== 'scvLedgerKeyContractInstance'
+    entryData.contractData.key.type !== 'scvLedgerKeyContractInstance' ||
+    entryData.contractData.durability !== xdr.ContractDataDurability.persistent
   ) {
     throw new Error(`ContractInstance ledger entry identity mismatch for ${contractId}.`);
   }
@@ -217,7 +218,7 @@ export async function resolveContractExecutable(
   const executable = instanceVal.instance.executable;
   const warnings: PaneWarning[] = [];
   let latestLedger = instanceResp.latestLedger;
-  let minLedger = instanceResp.latestLedger;
+  let minLedger = instanceResp.minLedger ?? instanceResp.latestLedger;
 
   if (executable.type === 'contractExecutableStellarAsset') {
     return {
@@ -256,11 +257,13 @@ export async function resolveContractExecutable(
     const tagKey = buildExecutableTagLedgerKey(extRef.executableOwner, extRef.tag);
     const tagKeyB64 = tagKey.toXdr('base64');
     const tagResp = await client.getLedgerEntries([tagKey]);
-    if (tagResp.latestLedger > latestLedger) {
-      latestLedger = tagResp.latestLedger;
+    const tagMax = tagResp.latestLedger;
+    const tagMin = tagResp.minLedger ?? tagResp.latestLedger;
+    if (tagMax > latestLedger) {
+      latestLedger = tagMax;
     }
-    if (tagResp.latestLedger > 0 && (minLedger === 0 || tagResp.latestLedger < minLedger)) {
-      minLedger = tagResp.latestLedger;
+    if (tagMin > 0 && (minLedger === 0 || tagMin < minLedger)) {
+      minLedger = tagMin;
     }
 
     const rawTag = tagResp.byKey.get(tagKeyB64);

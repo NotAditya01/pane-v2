@@ -96,78 +96,113 @@ function extractTrustlineAssetInfo(asset: xdr.TrustLineAsset): {
 }
 
 /**
- * Extracts a canonical SAC `Balance(Address)` entry:
- *  - key: `scvVec([scvSymbol('Balance'), scvAddress(holder)])`
- *  - val: `scvMap` containing `amount: scvI128` (strict canonical shape, M3).
+ * Checks whether a ContractData entry is a SAC `Balance(Address)` key,
+ * returning its canonical `amount: i128` or flagging a non-canonical value shape (H6).
  */
-function extractCanonicalSacBalanceEntry(data: xdr.LedgerEntryData | null): {
-  contractId: string;
-  holder: string;
-  amount: bigint;
-} | null {
-  if (!data || data.type !== 'contractData') return null;
+function inspectSacBalanceEntry(data: xdr.LedgerEntryData | null):
+  | { kind: 'none' }
+  | { kind: 'ok'; contractId: string; holder: string; amount: bigint }
+  | { kind: 'malformed'; contractId: string; reason: string } {
+  if (!data || data.type !== 'contractData') return { kind: 'none' };
   const cd = data.contractData;
   const key = cd.key;
-  if (key.type !== 'scvVec' || !key.vec || key.vec.length !== 2) return null;
+  if (key.type !== 'scvVec' || !key.vec || key.vec.length !== 2) return { kind: 'none' };
   const [tag, addrVal] = key.vec;
-  if (!tag || tag.type !== 'scvSymbol' || tag.sym.toString() !== 'Balance') return null;
-  if (!addrVal || addrVal.type !== 'scvAddress') return null;
+  if (!tag || tag.type !== 'scvSymbol' || tag.sym.toString() !== 'Balance') return { kind: 'none' };
+  if (!addrVal || addrVal.type !== 'scvAddress') return { kind: 'none' };
 
+  const contractId = scAddressToStrKey(cd.contract);
   const val = cd.val;
-  if (val.type !== 'scvMap') return null;
+  if (val.type !== 'scvMap') {
+    return { kind: 'malformed', contractId, reason: `Non-canonical SAC Balance value type "${val.type}" (expected scvMap).` };
+  }
 
   let amount: bigint | null = null;
   for (const entry of val.map ?? []) {
     if (entry.key.type === 'scvSymbol' && entry.key.sym.toString() === 'amount') {
-      if (entry.val.type !== 'scvI128') return null;
+      if (entry.val.type !== 'scvI128') {
+        return {
+          kind: 'malformed',
+          contractId,
+          reason: `Non-canonical SAC Balance amount type "${entry.val.type}" (expected scvI128).`,
+        };
+      }
       amount = scValToBigIntSafe(entry.val);
       break;
     }
   }
-  if (amount === null) return null;
+  if (amount === null) {
+    return { kind: 'malformed', contractId, reason: 'SAC Balance map is missing canonical "amount" i128 field.' };
+  }
 
   return {
-    contractId: scAddressToStrKey(cd.contract),
+    kind: 'ok',
+    contractId,
     holder: scAddressToStrKey(addrVal.address),
     amount,
   };
 }
 
-function validateStateChangeKeyIdentity(
+/**
+ * H6: Strictly validates that `sc.key` is a valid, non-empty `xdr.LedgerKey` AND matches
+ * every present side (`before` and `after`) identically. Never bypasses missing/invalid keys.
+ */
+function validateStateChangeKeyAndSides(
   scKeyB64: string,
-  sample: xdr.LedgerEntryData,
-): boolean {
-  if (!scKeyB64) return true;
+  beforeData: xdr.LedgerEntryData | null,
+  afterData: xdr.LedgerEntryData | null,
+): string | null {
+  if (!scKeyB64 || scKeyB64.trim().length === 0) {
+    return 'StateChange is missing a valid LedgerKey XDR.';
+  }
   let parsedKey: xdr.LedgerKey;
   try {
     parsedKey = xdr.LedgerKey.fromXdr(scKeyB64, 'base64');
   } catch {
-    // Allow non-XDR placeholder keys in unit tests only if clearly not a valid base64 LedgerKey
-    return true;
+    return 'StateChange contains malformed LedgerKey XDR.';
   }
 
-  if (parsedKey.type !== sample.type) return false;
-  if (parsedKey.type === 'account' && sample.type === 'account') {
-    return (
-      accountIdToStrKey(parsedKey.account.accountId) ===
-      accountIdToStrKey(sample.account.accountId)
-    );
+  const checkSide = (side: xdr.LedgerEntryData, label: string): string | null => {
+    if (parsedKey.type !== side.type) {
+      return `StateChange ${label} entry type "${side.type}" does not match LedgerKey type "${parsedKey.type}".`;
+    }
+    if (parsedKey.type === 'account' && side.type === 'account') {
+      if (
+        accountIdToStrKey(parsedKey.account.accountId) !==
+        accountIdToStrKey(side.account.accountId)
+      ) {
+        return `StateChange ${label} accountId does not match LedgerKey.`;
+      }
+    } else if (parsedKey.type === 'trustline' && side.type === 'trustline') {
+      if (
+        accountIdToStrKey(parsedKey.trustLine.accountId) !==
+          accountIdToStrKey(side.trustLine.accountId) ||
+        parsedKey.trustLine.asset.toXdr('base64') !== side.trustLine.asset.toXdr('base64')
+      ) {
+        return `StateChange ${label} trustline identity does not match LedgerKey.`;
+      }
+    } else if (parsedKey.type === 'contractData' && side.type === 'contractData') {
+      if (
+        scAddressToStrKey(parsedKey.contractData.contract) !==
+          scAddressToStrKey(side.contractData.contract) ||
+        parsedKey.contractData.key.toXdr('base64') !== side.contractData.key.toXdr('base64') ||
+        parsedKey.contractData.durability !== side.contractData.durability
+      ) {
+        return `StateChange ${label} contractData identity does not match LedgerKey.`;
+      }
+    }
+    return null;
+  };
+
+  if (beforeData) {
+    const err = checkSide(beforeData, 'before');
+    if (err) return err;
   }
-  if (parsedKey.type === 'trustline' && sample.type === 'trustline') {
-    return (
-      accountIdToStrKey(parsedKey.trustLine.accountId) ===
-        accountIdToStrKey(sample.trustLine.accountId) &&
-      parsedKey.trustLine.asset.toXdr('base64') === sample.trustLine.asset.toXdr('base64')
-    );
+  if (afterData) {
+    const err = checkSide(afterData, 'after');
+    if (err) return err;
   }
-  if (parsedKey.type === 'contractData' && sample.type === 'contractData') {
-    return (
-      scAddressToStrKey(parsedKey.contractData.contract) ===
-        scAddressToStrKey(sample.contractData.contract) &&
-      parsedKey.contractData.key.toXdr('base64') === sample.contractData.key.toXdr('base64')
-    );
-  }
-  return true;
+  return null;
 }
 
 /**
@@ -254,8 +289,9 @@ function extractBalanceDeltaFromStateChange(
   const sample = afterData ?? beforeData;
   if (!sample) return {};
 
-  if (!validateStateChangeKeyIdentity(sc.key, sample)) {
-    return { malformed: `StateChange LedgerKey does not match decoded ${sample.type} entry.` };
+  const identityErr = validateStateChangeKeyAndSides(sc.key, beforeData, afterData);
+  if (identityErr) {
+    return { malformed: identityErr };
   }
 
   // 1. Classic AccountEntry (native XLM)
@@ -321,22 +357,42 @@ function extractBalanceDeltaFromStateChange(
     };
   }
 
-  // 3. SAC ContractData Balance(Address) — M3: require verified SAC contractId + canonical shape
+  // 3. SAC ContractData Balance(Address) — M3 & H6: require verified SAC contractId + canonical shape on BOTH sides
   if (sample.type === 'contractData') {
-    const beforeSac = extractCanonicalSacBalanceEntry(beforeData);
-    const afterSac = extractCanonicalSacBalanceEntry(afterData);
-    const sacRef = afterSac ?? beforeSac;
-    if (!sacRef) return {};
+    const beforeSac = inspectSacBalanceEntry(beforeData);
+    const afterSac = inspectSacBalanceEntry(afterData);
 
-    const sacMeta = resolveVerifiedSacAsset(sacRef.contractId, networkPassphrase, extraSacAssets);
-    const isVerifiedSac = Boolean(sacMeta || verifiedSacSet.has(sacRef.contractId));
+    const cid =
+      afterSac.kind !== 'none'
+        ? afterSac.contractId
+        : beforeSac.kind !== 'none'
+          ? beforeSac.contractId
+          : null;
+    if (!cid) return {};
+
+    const sacMeta = resolveVerifiedSacAsset(cid, networkPassphrase, extraSacAssets);
+    const isVerifiedSac = Boolean(sacMeta || verifiedSacSet.has(cid));
     if (!isVerifiedSac) {
       // M3: Never classify arbitrary custom contract storage as sac_balance
       return {};
     }
 
-    const beforeBal = beforeSac?.amount ?? 0n;
-    const afterBal = afterSac?.amount ?? 0n;
+    // H6: Reject non-canonical balance value on either side of a verified SAC update
+    if (beforeSac.kind === 'malformed') {
+      return { malformed: `Malformed before SAC balance: ${beforeSac.reason}` };
+    }
+    if (afterSac.kind === 'malformed') {
+      return { malformed: `Malformed after SAC balance: ${afterSac.reason}` };
+    }
+    if (sc.type === 'updated' && (beforeSac.kind !== 'ok' || afterSac.kind !== 'ok')) {
+      return { malformed: 'Updated verified SAC balance is missing canonical before or after amount.' };
+    }
+
+    const sacRef = afterSac.kind === 'ok' ? afterSac : beforeSac.kind === 'ok' ? beforeSac : null;
+    if (!sacRef) return {};
+
+    const beforeBal = beforeSac.kind === 'ok' ? beforeSac.amount : 0n;
+    const afterBal = afterSac.kind === 'ok' ? afterSac.amount : 0n;
     const delta = afterBal - beforeBal;
     if (delta === 0n) return {};
 
@@ -559,8 +615,12 @@ async function resolveDynamicSacContractIds(
       if (!raw) continue;
       try {
         const entry = xdr.LedgerEntryData.fromXdr(raw.xdr, 'base64');
+        // M3: Enforce strict ContractInstance identity + persistent durability before trusting SAC executable
         if (
           entry.type === 'contractData' &&
+          scAddressToStrKey(entry.contractData.contract) === q.contractId &&
+          entry.contractData.key.type === 'scvLedgerKeyContractInstance' &&
+          entry.contractData.durability === xdr.ContractDataDurability.persistent &&
           entry.contractData.val.type === 'scvContractInstance' &&
           entry.contractData.val.instance.executable.type === 'contractExecutableStellarAsset'
         ) {
@@ -760,8 +820,8 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
           ? item.before.data
           : null;
     if (sample?.type === 'contractData') {
-      const bal = extractCanonicalSacBalanceEntry(sample);
-      if (bal) candidateSacContracts.add(bal.contractId);
+      const bal = inspectSacBalanceEntry(sample);
+      if (bal.kind !== 'none') candidateSacContracts.add(bal.contractId);
     }
   }
 
@@ -994,10 +1054,28 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
-  const hasExecutionResults =
-    (sim.results !== undefined && sim.results.length > 0) ||
-    rawStateChanges.length > 0 ||
-    events.length > 0;
+  // H3: Require a structurally valid invocation result: decodable return ScVal, valid auth array, positive ledger
+  let hasExecutionResults = false;
+  const firstResult = sim.results?.[0];
+  if (
+    latestLedger > 0 &&
+    firstResult &&
+    typeof firstResult.xdr === 'string' &&
+    firstResult.xdr.length > 0 &&
+    Array.isArray(firstResult.auth)
+  ) {
+    try {
+      xdr.ScVal.fromXdr(firstResult.xdr, 'base64');
+      hasExecutionResults = true;
+    } catch {
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: 'Simulation results[0].xdr is not a valid ScVal.',
+      });
+    }
+  }
 
   return {
     ok: !malformedEvidence,
