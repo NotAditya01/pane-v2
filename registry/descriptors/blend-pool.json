@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "wasm_hashes": [
+    "0000000000000000000000000000000000000000000000000000000000000001"
+  ],
+  "functions": {
+    "submit": {
+      "intent": "Execute Blend pool requests",
+      "auth": ["from"],
+      "fields": [
+        {
+          "path": ["requests", 0, "request_type"],
+          "label": "Action",
+          "format": "enum",
+          "values": {
+            "0": "Supply",
+            "1": "Withdraw",
+            "2": "Supply collateral",
+            "3": "Withdraw collateral",
+            "4": "Borrow",
+            "5": "Repay",
+            "6": "Fill user liquidation",
+            "7": "Fill bad debt auction",
+            "8": "Fill interest auction",
+            "9": "Delete liquidation auction"
+          }
+        },
+        {
+          "path": ["requests", 0, "amount"],
+          "label": "Amount",
+          "format": "amount",
+          "token": { "path": ["requests", 0, "address"] },
+          "role": "spend"
+        },
+        {
+          "path": ["from"],
+          "label": "Account"
+        },
+        {
+          "path": ["spender"],
+          "label": "Spender"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        }
+      ]
+    },
+    "submit_with_allowance": {
+      "intent": "Execute Blend pool requests via allowance",
+      "auth": ["spender"],
+      "fields": [
+        {
+          "path": ["requests", 0, "request_type"],
+          "label": "Action",
+          "format": "enum",
+          "values": {
+            "0": "Supply",
+            "1": "Withdraw",
+            "2": "Supply collateral",
+            "3": "Withdraw collateral",
+            "4": "Borrow",
+            "5": "Repay",
+            "6": "Fill user liquidation",
+            "7": "Fill bad debt auction",
+            "8": "Fill interest auction",
+            "9": "Delete liquidation auction"
+          }
+        },
+        {
+          "path": ["requests", 0, "amount"],
+          "label": "Amount",
+          "format": "amount",
+          "token": { "path": ["requests", 0, "address"] },
+          "role": "spend"
+        },
+        {
+          "path": ["from"],
+          "label": "Position owner"
+        },
+        {
+          "path": ["spender"],
+          "label": "Spender"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        }
+      ]
+    },
+    "withdraw": {
+      "intent": "Withdraw from Blend pool",
+      "auth": ["from"],
+      "fields": [
+        {
+          "path": ["amount"],
+          "label": "Withdraw amount",
+          "format": "amount",
+          "token": { "path": ["asset"] },
+          "role": "output"
+        },
+        {
+          "path": ["from"],
+          "label": "Account"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        }
+      ]
+    },
+    "claim": {
+      "intent": "Claim Blend emissions",
+      "auth": ["from"],
+      "fields": [
+        {
+          "path": ["from"],
+          "label": "Account"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        }
+      ]
+    }
+  },
+  "x_pane_meta": {
+    "name": "Blend v2 / v2.1 Pool (Draft SEP Template)",
+    "status": "template",
+    "wasm_hash_status": "placeholder_pending_live_lookup",
+    "notes": "Draft SEP starter template for Blend v2/v2.1 lending pools. Replace placeholder wasm_hashes with verified live Soroban RPC ContractCodeEntry hashes and validate against SEP-48 contractspecv0 before on-chain attestation."
+  }
+}

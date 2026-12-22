@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "wasm_hashes": [
+    "0000000000000000000000000000000000000000000000000000000000000004"
+  ],
+  "functions": {
+    "deposit": {
+      "intent": "Deposit into DeFindex vault",
+      "auth": ["from"],
+      "fields": [
+        {
+          "path": ["amounts_desired", 0],
+          "label": "Deposit amount",
+          "format": "amount",
+          "token": { "self": true },
+          "role": "spend"
+        },
+        {
+          "path": ["amounts_min", 0],
+          "label": "Min. deposit",
+          "format": "amount",
+          "token": { "self": true },
+          "role": "info"
+        },
+        {
+          "path": ["invest"],
+          "label": "Strategy allocation",
+          "format": "bool",
+          "true": "Auto-invest",
+          "false": "Hold idle"
+        },
+        {
+          "path": ["from"],
+          "label": "Depositor"
+        }
+      ]
+    },
+    "withdraw": {
+      "intent": "Withdraw from DeFindex vault",
+      "auth": ["from"],
+      "fields": [
+        {
+          "path": ["withdraw_shares"],
+          "label": "Vault shares burned",
+          "format": "amount",
+          "token": { "self": true },
+          "role": "spend"
+        },
+        {
+          "path": ["min_amounts_out", 0],
+          "label": "Min. received",
+          "format": "amount",
+          "token": { "self": true },
+          "role": "output"
+        },
+        {
+          "path": ["from"],
+          "label": "Account"
+        }
+      ]
+    }
+  },
+  "x_pane_meta": {
+    "name": "DeFindex Vault (Draft SEP Template)",
+    "status": "template",
+    "wasm_hash_status": "placeholder_pending_live_lookup",
+    "notes": "Draft SEP starter template for DeFindex vaults. Underlying asset addresses are stored on-chain rather than passed as call arguments; replace placeholder wasm_hashes and confirm exact SEP-48 inputs before on-chain attestation."
+  }
+}

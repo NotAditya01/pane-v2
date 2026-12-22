@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "wasm_hashes": [
+    "0000000000000000000000000000000000000000000000000000000000000002"
+  ],
+  "functions": {
+    "swap_exact_tokens_for_tokens": {
+      "intent": "Swap exact tokens on Soroswap",
+      "auth": ["to"],
+      "fields": [
+        {
+          "path": ["amount_in"],
+          "label": "You pay",
+          "format": "amount",
+          "token": { "path": ["path", 0] },
+          "role": "spend"
+        },
+        {
+          "path": ["amount_out_min"],
+          "label": "Min. received",
+          "format": "amount",
+          "token": { "path": ["path", -1] },
+          "role": "output"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        },
+        {
+          "path": ["deadline"],
+          "label": "Deadline",
+          "format": "timestamp"
+        }
+      ]
+    },
+    "swap_tokens_for_exact_tokens": {
+      "intent": "Swap for exact tokens on Soroswap",
+      "auth": ["to"],
+      "fields": [
+        {
+          "path": ["amount_in_max"],
+          "label": "Max. you pay",
+          "format": "amount",
+          "token": { "path": ["path", 0] },
+          "role": "spend"
+        },
+        {
+          "path": ["amount_out"],
+          "label": "You receive",
+          "format": "amount",
+          "token": { "path": ["path", -1] },
+          "role": "output"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        },
+        {
+          "path": ["deadline"],
+          "label": "Deadline",
+          "format": "timestamp"
+        }
+      ]
+    },
+    "add_liquidity": {
+      "intent": "Add liquidity on Soroswap",
+      "auth": ["to"],
+      "fields": [
+        {
+          "path": ["amount_a_desired"],
+          "label": "Deposit token A",
+          "format": "amount",
+          "token": { "path": ["token_a"] },
+          "role": "spend"
+        },
+        {
+          "path": ["amount_b_desired"],
+          "label": "Deposit token B",
+          "format": "amount",
+          "token": { "path": ["token_b"] },
+          "role": "spend"
+        },
+        {
+          "path": ["amount_a_min"],
+          "label": "Min. token A",
+          "format": "amount",
+          "token": { "path": ["token_a"] },
+          "role": "info"
+        },
+        {
+          "path": ["amount_b_min"],
+          "label": "Min. token B",
+          "format": "amount",
+          "token": { "path": ["token_b"] },
+          "role": "info"
+        },
+        {
+          "path": ["to"],
+          "label": "LP recipient"
+        },
+        {
+          "path": ["deadline"],
+          "label": "Deadline",
+          "format": "timestamp"
+        }
+      ]
+    },
+    "remove_liquidity": {
+      "intent": "Remove liquidity on Soroswap",
+      "auth": ["to"],
+      "fields": [
+        {
+          "path": ["liquidity"],
+          "label": "LP tokens burned"
+        },
+        {
+          "path": ["amount_a_min"],
+          "label": "Min. token A received",
+          "format": "amount",
+          "token": { "path": ["token_a"] },
+          "role": "output"
+        },
+        {
+          "path": ["amount_b_min"],
+          "label": "Min. token B received",
+          "format": "amount",
+          "token": { "path": ["token_b"] },
+          "role": "output"
+        },
+        {
+          "path": ["to"],
+          "label": "Recipient"
+        },
+        {
+          "path": ["deadline"],
+          "label": "Deadline",
+          "format": "timestamp"
+        }
+      ]
+    }
+  },
+  "x_pane_meta": {
+    "name": "Soroswap Router (Draft SEP Template)",
+    "status": "template",
+    "wasm_hash_status": "placeholder_pending_live_lookup",
+    "notes": "Draft SEP starter template for Soroswap Router. Replace placeholder wasm_hashes with verified live Soroban RPC ContractCodeEntry hashes and validate against SEP-48 contractspecv0 before on-chain attestation."
+  }
+}
