@@ -460,3 +460,73 @@ fn revoke_blocked_on_rotated_old_key_while_revoke_rotated_succeeds() {
     assert!(att.revoked);
     assert!(client.is_hash_revoked(&old_key, &desc_hash));
 }
+
+#[test]
+fn register_blocked_on_rotated_old_key_and_records_rotation_ledger() {
+    let (env, client) = setup();
+    env.ledger().set_sequence_number(200);
+    let old_key = Address::generate(&env);
+    let new_key = Address::generate(&env);
+    let wasm_hash = bytes32(&env, 0x1a);
+    let desc_hash = bytes32(&env, 0x2b);
+    let uri = String::from_str(&env, "https://pane.dev/descriptors/c1.json");
+
+    assert_eq!(client.get_rotation_ledger(&old_key), None);
+    client.rotate_key(&old_key, &new_key);
+    assert_eq!(client.get_rotation_ledger(&old_key), Some(200));
+
+    // Retired old_key cannot register new or replacement attestations
+    assert_eq!(
+        client.try_register(&old_key, &wasm_hash, &desc_hash, &uri),
+        Err(Ok(RegistryError::AlreadyRotated))
+    );
+
+    // Active terminal new_key can register normally
+    client.register(&new_key, &wasm_hash, &desc_hash, &uri);
+    assert!(client.get(&wasm_hash, &new_key).is_some());
+}
+
+#[test]
+fn rotate_key_blocks_appending_ninth_hop_and_allows_exact_eight_hops() {
+    let (env, client) = setup();
+    let mut keys = std::vec::Vec::new();
+    for _ in 0..10 {
+        keys.push(Address::generate(&env));
+    }
+
+    let wasm_hash = bytes32(&env, 0x3c);
+    let desc_hash = bytes32(&env, 0x4d);
+    let uri = String::from_str(&env, "https://pane.dev/descriptors/8hop.json");
+    client.register(&keys[0], &wasm_hash, &desc_hash, &uri);
+
+    // Build an exact 8-hop chain: keys[0] -> keys[1] -> ... -> keys[8]
+    for i in 0..8 {
+        client.rotate_key(&keys[i], &keys[i + 1]);
+    }
+
+    // Appending a 9th hop keys[8] -> keys[9] MUST fail with MaxRotationDepth
+    assert_eq!(
+        client.try_rotate_key(&keys[8], &keys[9]),
+        Err(Ok(RegistryError::MaxRotationDepth))
+    );
+
+    // Joining two chains exceeding 8 hops also fails
+    let mut chain_b = std::vec::Vec::new();
+    for _ in 0..6 {
+        chain_b.push(Address::generate(&env));
+    }
+    for i in 0..4 {
+        client.rotate_key(&chain_b[i], &chain_b[i + 1]);
+    }
+    // chain_b has depth 4 at chain_b[4]; keys[4] has out_depth 4 -> 4 + 1 + 4 = 9 > 8
+    assert_eq!(
+        client.try_rotate_key(&chain_b[4], &keys[4]),
+        Err(Ok(RegistryError::MaxRotationDepth))
+    );
+
+    // revoke_rotated works cleanly across the exact 8-hop chain
+    client.revoke_rotated(&keys[0], &keys[8], &wasm_hash);
+    let att = client.get(&wasm_hash, &keys[0]).expect("attestation exists");
+    assert!(att.revoked);
+    assert!(client.is_hash_revoked(&keys[0], &desc_hash));
+}

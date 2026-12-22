@@ -483,6 +483,7 @@ export interface ResolvedContractExecutable {
   beacon?: Cap85BeaconInfo;
   upgradeability: UpgradeabilityKind;
   latestLedger?: number;
+  minLedger?: number;
   stale: boolean;
   expectedWasmHash?: string;
   warnings: PaneWarning[];
@@ -602,6 +603,10 @@ export interface SimulateDiffResult {
   };
   unexpectedCalls: UnexpectedCall[];
   warnings: PaneWarning[];
+  malformedEvidence?: boolean;
+  offlinePreimage?: boolean;
+  upgradeDetected?: boolean;
+  hasExecutionResults?: boolean;
   error?: string;
 }
 
@@ -613,7 +618,7 @@ export interface CuratorVote {
   configuredCurator: string;
   activeCurator: string;
   rotationChain: string[];
-  status: 'verified' | 'revoked' | 'mismatch' | 'missing';
+  status: 'verified' | 'revoked' | 'mismatch' | 'missing' | 'indeterminate' | 'malformed';
   attestation?: OnChainAttestation;
   revokedHash?: boolean;
   ledger?: number;
@@ -631,6 +636,8 @@ export interface QuorumReport {
   actualSha256?: string;
   votes: CuratorVote[];
   latestLedger?: number;
+  minLedger?: number;
+  indeterminate?: boolean;
 }
 
 export interface CheckQuorumOptions {
@@ -661,6 +668,8 @@ export interface VerifyManifestOptions {
   registryContractId?: string;
   skipWasmInspect?: boolean;
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
+  /** Optional invoked function name that MUST be covered by a valid descriptor entry (H8). */
+  functionName?: string;
 }
 
 export interface VerifyManifestResult {
@@ -674,13 +683,17 @@ export interface VerifyManifestResult {
   validation: ValidationResult;
   warnings: PaneWarning[];
   latestLedger?: number;
+  minLedger?: number;
 }
 
 export interface FormattedIntentSummary {
   headline: string;
+  mode?: 'described' | 'raw_fallback';
   contractId?: string;
   functionName?: string;
   fields: Array<{ label: string; value: string }>;
+  omittedParameterCount?: number;
+  fallbackReason?: string;
   balanceDeltas: string[];
   warnings: string[];
 }

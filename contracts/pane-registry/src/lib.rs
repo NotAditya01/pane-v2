@@ -32,6 +32,8 @@ pub enum DataKey {
     Attestation(BytesN<32>, Address),
     RevokedHash(Address, BytesN<32>),
     RotatedTo(Address),
+    RotatedAt(Address),
+    RotationDepth(Address),
 }
 
 #[contracterror]
@@ -95,6 +97,14 @@ impl PaneRegistry {
         uri: String,
     ) -> Result<(), RegistryError> {
         curator.require_auth();
+
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::RotatedTo(curator.clone()))
+        {
+            return Err(RegistryError::AlreadyRotated);
+        }
 
         let uri_len = uri.len();
         if uri_len == 0 || uri_len > MAX_URI_LEN {
@@ -170,24 +180,57 @@ impl PaneRegistry {
             return Err(RegistryError::AlreadyRotated);
         }
 
-        // Walk up to MAX_ROTATION_DEPTH hops from new_key to reject cycles and over-deep chains.
+        // Enforce global chain depth <= MAX_ROTATION_DEPTH for both prepending and appending.
+        let in_depth = storage
+            .get::<_, u32>(&DataKey::RotationDepth(old_key.clone()))
+            .unwrap_or(0);
+
+        // Walk forward from new_key to reject cycles and compute downstream depth.
         let mut current = new_key.clone();
-        let mut hops: u32 = 0;
+        let mut out_depth: u32 = 0;
         while let Some(next) = storage.get::<_, Address>(&DataKey::RotatedTo(current.clone())) {
             if next == old_key {
                 return Err(RegistryError::RotationCycle);
             }
-            hops += 1;
-            if hops >= MAX_ROTATION_DEPTH {
+            out_depth += 1;
+            if in_depth + 1 + out_depth > MAX_ROTATION_DEPTH {
                 return Err(RegistryError::MaxRotationDepth);
             }
             current = next;
         }
 
+        if in_depth + 1 + out_depth > MAX_ROTATION_DEPTH {
+            return Err(RegistryError::MaxRotationDepth);
+        }
+
+        let ledger = env.ledger().sequence();
         storage.set(&rot_key, &new_key);
         extend_persistent_ttl(&env, &rot_key);
 
-        let ledger = env.ledger().sequence();
+        let rot_at_key = DataKey::RotatedAt(old_key.clone());
+        storage.set(&rot_at_key, &ledger);
+        extend_persistent_ttl(&env, &rot_at_key);
+
+        // Propagate updated incoming ancestor depth along the forward chain (bounded <= 8 hops).
+        let mut node = new_key.clone();
+        let mut step: u32 = 1;
+        loop {
+            let depth_key = DataKey::RotationDepth(node.clone());
+            let prev_depth = storage.get::<_, u32>(&depth_key).unwrap_or(0);
+            let candidate = in_depth + step;
+            if candidate > prev_depth {
+                storage.set(&depth_key, &candidate);
+                extend_persistent_ttl(&env, &depth_key);
+            }
+            match storage.get::<_, Address>(&DataKey::RotatedTo(node)) {
+                Some(next) => {
+                    node = next;
+                    step += 1;
+                }
+                None => break,
+            }
+        }
+
         RotateKeyEvent {
             old_key,
             new_key,
@@ -200,6 +243,11 @@ impl PaneRegistry {
 
     pub fn get_rotated_to(env: Env, curator: Address) -> Option<Address> {
         let key = DataKey::RotatedTo(curator);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn get_rotation_ledger(env: Env, curator: Address) -> Option<u32> {
+        let key = DataKey::RotatedAt(curator);
         env.storage().persistent().get(&key)
     }
 
@@ -256,11 +304,19 @@ impl PaneRegistry {
     }
 
     pub fn bump_rotated_ttl(env: Env, curator: Address) -> Result<(), RegistryError> {
-        let key = DataKey::RotatedTo(curator);
+        let key = DataKey::RotatedTo(curator.clone());
         if !env.storage().persistent().has(&key) {
             return Err(RegistryError::NotFound);
         }
         extend_persistent_ttl(&env, &key);
+        let rot_at_key = DataKey::RotatedAt(curator.clone());
+        if env.storage().persistent().has(&rot_at_key) {
+            extend_persistent_ttl(&env, &rot_at_key);
+        }
+        let depth_key = DataKey::RotationDepth(curator);
+        if env.storage().persistent().has(&depth_key) {
+            extend_persistent_ttl(&env, &depth_key);
+        }
         Ok(())
     }
 

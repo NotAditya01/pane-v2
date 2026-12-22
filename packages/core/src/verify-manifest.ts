@@ -18,10 +18,12 @@ import { inspectWasm } from './wasm-inspect.js';
  * End-to-end manifest verification pipeline:
  *  1. Computes exact UTF-8 SHA-256 of the descriptor document.
  *  2. Resolves the contract's §4.1 effective executable (offline SAC / Wasm / CAP-85 ExternalRef).
- *  3. Fetches & inspects Wasm exports <-> `contractspecv0` (unless `skipWasmInspect` or SAC).
- *  4. Runs 3-layer descriptor validation against the verified SEP-48 spec.
- *  5. Checks multi-curator on-chain quorum + 1-veto revocation (when curators + registryContractId are provided).
- *  6. Computes deterministic status: `revoked` > `mismatch` > `stale` > `verified` > `unverified`.
+ *  3. C2: Never promotes an arbitrary external manifest based solely on SAC identity.
+ *  4. Fetches & inspects Wasm exports <-> `contractspecv0` (unless `skipWasmInspect` or SAC).
+ *  5. Runs 3-layer descriptor validation against the verified SEP-48 spec and verifies
+ *     that `functionName` (when provided) has a valid descriptor entry (H8).
+ *  6. Checks multi-curator on-chain quorum + 1-veto revocation (when curators + registryContractId are provided).
+ *  7. Computes deterministic status: `revoked` > `mismatch` > `stale` > `verified` > `unverified`.
  */
 export async function verifyManifest(
   options: VerifyManifestOptions,
@@ -38,6 +40,7 @@ export async function verifyManifest(
     registryContractId,
     skipWasmInspect = false,
     extraSacAssets,
+    functionName,
   } = options;
 
   const rawJson = typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
@@ -62,6 +65,25 @@ export async function verifyManifest(
 
   warnings.push(...resolved.warnings);
   let latestLedger = resolved.latestLedger;
+  let minLedger = resolved.minLedger ?? resolved.latestLedger;
+
+  // C2: Verified SACs use trusted built-in SAC descriptors; never promote arbitrary external manifests.
+  if (resolved.kind === 'stellar_asset') {
+    warnings.push({
+      code: 'SAC_EXTERNAL_MANIFEST_IGNORED',
+      severity: 'MEDIUM',
+      message: `Contract ${contractId} is a Stellar Asset Contract (SAC); external manifests cannot be verified against a SAC without built-in SAC handling.`,
+    });
+    return {
+      status: 'unverified',
+      manifestHash,
+      upgradeability: resolved.upgradeability,
+      validation,
+      warnings,
+      latestLedger,
+      minLedger,
+    };
+  }
 
   // Drift check: does the manifest's wasm_hashes include the live effectiveWasmHash?
   let stale = resolved.stale;
@@ -124,6 +146,22 @@ export async function verifyManifest(
     }
   }
 
+  // H8: Verify that the invoked function (if specified) is explicitly covered by a valid descriptor entry
+  let missingInvokedFunction = false;
+  if (functionName) {
+    const hasFn = Boolean(validation.document?.functions[functionName]);
+    const fnValid = validation.functionValidity[functionName] === true;
+    if (!hasFn || !fnValid) {
+      missingInvokedFunction = true;
+      warnings.push({
+        code: 'MISSING_FUNCTION_DESCRIPTOR',
+        severity: 'MEDIUM',
+        message: `Manifest does not contain a valid descriptor entry for invoked function "${functionName}".`,
+        details: { functionName },
+      });
+    }
+  }
+
   // Multi-curator quorum + 1-veto revocation check
   let quorumReport: QuorumReport | undefined;
   if (
@@ -144,6 +182,9 @@ export async function verifyManifest(
 
     if (quorumReport.latestLedger && (!latestLedger || quorumReport.latestLedger > latestLedger)) {
       latestLedger = quorumReport.latestLedger;
+    }
+    if (quorumReport.minLedger && (!minLedger || quorumReport.minLedger < minLedger)) {
+      minLedger = quorumReport.minLedger;
     }
 
     if (quorumReport.status === 'revoked') {
@@ -169,6 +210,12 @@ export async function verifyManifest(
           actualSha256: quorumReport.actualSha256,
         },
       });
+    } else if (quorumReport.indeterminate) {
+      warnings.push({
+        code: 'QUORUM_INDETERMINATE',
+        severity: 'HIGH',
+        message: 'Curator quorum could not be verified due to malformed registry entries or unresolved key rotation.',
+      });
     }
   }
 
@@ -185,9 +232,9 @@ export async function verifyManifest(
     status = 'mismatch';
   } else if (stale) {
     status = 'stale';
+  } else if (missingInvokedFunction) {
+    status = 'unverified';
   } else if (quorumReport?.status === 'verified') {
-    status = 'verified';
-  } else if (resolved.kind === 'stellar_asset' && validation.valid && !quorumReport) {
     status = 'verified';
   } else {
     status = 'unverified';
@@ -204,5 +251,6 @@ export async function verifyManifest(
     validation,
     warnings,
     latestLedger,
+    minLedger,
   };
 }

@@ -134,6 +134,7 @@ export {
   buildRegistryAttestationKey,
   buildRegistryRevokedHashKey,
   buildRegistryRotatedToKey,
+  buildRegistryRotatedAtKey,
   checkQuorum,
 } from './quorum.js';
 export { verifyManifest } from './verify-manifest.js';

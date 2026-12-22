@@ -22,7 +22,22 @@ export function encodeMuxedContract(
   if (!StrKey.isValidContract(contractId)) {
     throw new Error(`Invalid contract ID for CAP-84 muxed encoding: ${contractId}`);
   }
-  const idBig = typeof muxedId === 'bigint' ? muxedId : BigInt(muxedId);
+  let idBig: bigint;
+  if (typeof muxedId === 'bigint') {
+    idBig = muxedId;
+  } else if (typeof muxedId === 'number') {
+    if (!Number.isSafeInteger(muxedId) || muxedId < 0) {
+      throw new RangeError(
+        `CAP-84 numeric muxed ID must be a non-negative safe integer (pass bigint or decimal string for > 2^53 - 1): ${muxedId}`,
+      );
+    }
+    idBig = BigInt(muxedId);
+  } else {
+    if (!/^(0|[1-9][0-9]*)$/.test(muxedId)) {
+      throw new RangeError(`CAP-84 string muxed ID must be an unsigned decimal integer: "${muxedId}"`);
+    }
+    idBig = BigInt(muxedId);
+  }
   if (idBig < 0n || idBig > MAX_UINT64) {
     throw new RangeError(`CAP-84 muxed ID must be an unsigned 64-bit integer: ${idBig.toString()}`);
   }
@@ -86,7 +101,10 @@ export function decodeMuxedScAddress(scAddr: xdr.ScAddress): DecodedMuxedContrac
  *  - `scvMap` containing a `to_muxed_id` (or `muxed_id`) entry (e.g. SEP-41 transfer event data map
  *    `{ to_muxed_id: u64 | bytes | string, amount?: i128, to?: Address }`).
  */
-export function decodeToMuxedIdMap(scVal: xdr.ScVal): DecodedMuxedRecipient | null {
+export function decodeToMuxedIdMap(
+  scVal: xdr.ScVal,
+  fallbackRecipient?: string,
+): DecodedMuxedRecipient | null {
   if (scVal.type === 'scvAddress') {
     const decoded = decodeMuxedScAddress(scVal.address);
     if (!decoded) return null;
@@ -106,8 +124,13 @@ export function decodeToMuxedIdMap(scVal: xdr.ScVal): DecodedMuxedRecipient | nu
   }
 
   let muxedVal: xdr.ScVal | undefined;
-  let recipient: string | undefined;
-  let contractId: string | undefined;
+  let recipient: string | undefined = fallbackRecipient;
+  let contractId: string | undefined =
+    fallbackRecipient && fallbackRecipient.startsWith('C')
+      ? fallbackRecipient
+      : fallbackRecipient && fallbackRecipient.startsWith('W')
+        ? decodeMuxedContract(fallbackRecipient)?.contractId
+        : undefined;
   let amount: bigint | undefined;
 
   for (const entry of scVal.map ?? []) {

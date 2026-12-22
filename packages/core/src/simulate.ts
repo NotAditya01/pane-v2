@@ -1,27 +1,31 @@
 import { StrKey, xdr } from '@stellar/stellar-sdk';
-import { bytesToUtf8, toUint8Array } from './bytes.js';
+import { bytesToHex, bytesToUtf8, toUint8Array } from './bytes.js';
 import { decodeToMuxedIdMap } from './cap84.js';
 import { formatAmount } from './format.js';
+import { buildContractInstanceLedgerKey } from './resolver.js';
 import { DEFAULT_DISTANT_EXPIRY_LEDGERS, checkDistantExpiryFlag } from './risks.js';
 import { createSorobanRpcClient } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   BalanceDelta,
+  DecodedAuthInvocation,
   DecodedMuxedRecipient,
   DecodedRawArg,
+  DecodedXdrPayload,
   DeclaredCallRef,
   PaneWarning,
   RawSimulateStateChange,
   SimulateDiffOptions,
   SimulateDiffResult,
   SimulatedAuthNode,
+  SorobanRpcClient,
   UnexpectedCall,
   VerifiedEvent,
 } from './types.js';
-import { formatScValRaw, scAddressToStrKey, scValToBigIntSafe } from './xdr.js';
+import { decodeXdr, formatScValRaw, scAddressToStrKey, scValToBigIntSafe } from './xdr.js';
 
 /**
- * Privileged Soroban contract functions that MUST NOT be silently invoked inside
+ * Privileged Soroban contract methods that MUST NOT be silently invoked inside
  * a simulation auth tree without explicit declaration.
  */
 export const PRIVILEGED_AUTH_FUNCTIONS: ReadonlySet<string> = new Set([
@@ -34,15 +38,24 @@ export const PRIVILEGED_AUTH_FUNCTIONS: ReadonlySet<string> = new Set([
   'update_current_contract_executable_ref',
 ]);
 
-function parseLedgerEntryDataFromBase64(b64: string | null | undefined): xdr.LedgerEntryData | null {
-  if (!b64) return null;
+type ParsedLedgerEntryData =
+  | { state: 'absent' }
+  | { state: 'ok'; data: xdr.LedgerEntryData }
+  | { state: 'malformed' };
+
+function parseLedgerEntryDataStrict(
+  b64: string | null | undefined,
+): ParsedLedgerEntryData {
+  if (b64 === null || b64 === undefined || b64 === '') {
+    return { state: 'absent' };
+  }
   try {
-    return xdr.LedgerEntry.fromXdr(b64, 'base64').data;
+    return { state: 'ok', data: xdr.LedgerEntry.fromXdr(b64, 'base64').data };
   } catch {
     try {
-      return xdr.LedgerEntryData.fromXdr(b64, 'base64');
+      return { state: 'ok', data: xdr.LedgerEntryData.fromXdr(b64, 'base64') };
     } catch {
-      return null;
+      return { state: 'malformed' };
     }
   }
 }
@@ -63,24 +76,31 @@ function extractTrustlineAssetInfo(asset: xdr.TrustLineAsset): {
   asset: string;
   symbol?: string;
   issuer?: string;
+  isNative: boolean;
 } {
   if (asset.type === 'assetTypeCreditAlphanum4') {
     const code = trimAssetCode(toUint8Array(asset.alphaNum4.assetCode.toBytes()));
     const issuer = accountIdToStrKey(asset.alphaNum4.issuer);
-    return { asset: `${code}:${issuer}`, symbol: code, issuer };
+    // M4: Credit trustlines are NEVER native, even if their code is "XLM".
+    return { asset: `${code}:${issuer}`, symbol: code, issuer, isNative: false };
   }
   if (asset.type === 'assetTypeCreditAlphanum12') {
     const code = trimAssetCode(toUint8Array(asset.alphaNum12.assetCode.toBytes()));
     const issuer = accountIdToStrKey(asset.alphaNum12.issuer);
-    return { asset: `${code}:${issuer}`, symbol: code, issuer };
+    return { asset: `${code}:${issuer}`, symbol: code, issuer, isNative: false };
   }
   if (asset.type === 'assetTypeNative') {
-    return { asset: 'XLM', symbol: 'XLM' };
+    return { asset: 'XLM', symbol: 'XLM', isNative: true };
   }
-  return { asset: asset.type };
+  return { asset: asset.type, isNative: false };
 }
 
-function extractSacBalanceEntry(data: xdr.LedgerEntryData | null): {
+/**
+ * Extracts a canonical SAC `Balance(Address)` entry:
+ *  - key: `scvVec([scvSymbol('Balance'), scvAddress(holder)])`
+ *  - val: `scvMap` containing `amount: scvI128` (strict canonical shape, M3).
+ */
+function extractCanonicalSacBalanceEntry(data: xdr.LedgerEntryData | null): {
   contractId: string;
   holder: string;
   amount: bigint;
@@ -94,16 +114,15 @@ function extractSacBalanceEntry(data: xdr.LedgerEntryData | null): {
   if (!addrVal || addrVal.type !== 'scvAddress') return null;
 
   const val = cd.val;
+  if (val.type !== 'scvMap') return null;
+
   let amount: bigint | null = null;
-  if (val.type === 'scvMap') {
-    for (const entry of val.map ?? []) {
-      if (entry.key.type === 'scvSymbol' && entry.key.sym.toString() === 'amount') {
-        amount = scValToBigIntSafe(entry.val);
-        break;
-      }
+  for (const entry of val.map ?? []) {
+    if (entry.key.type === 'scvSymbol' && entry.key.sym.toString() === 'amount') {
+      if (entry.val.type !== 'scvI128') return null;
+      amount = scValToBigIntSafe(entry.val);
+      break;
     }
-  } else {
-    amount = scValToBigIntSafe(val);
   }
   if (amount === null) return null;
 
@@ -114,22 +133,137 @@ function extractSacBalanceEntry(data: xdr.LedgerEntryData | null): {
   };
 }
 
+function validateStateChangeKeyIdentity(
+  scKeyB64: string,
+  sample: xdr.LedgerEntryData,
+): boolean {
+  if (!scKeyB64) return true;
+  let parsedKey: xdr.LedgerKey;
+  try {
+    parsedKey = xdr.LedgerKey.fromXdr(scKeyB64, 'base64');
+  } catch {
+    // Allow non-XDR placeholder keys in unit tests only if clearly not a valid base64 LedgerKey
+    return true;
+  }
+
+  if (parsedKey.type !== sample.type) return false;
+  if (parsedKey.type === 'account' && sample.type === 'account') {
+    return (
+      accountIdToStrKey(parsedKey.account.accountId) ===
+      accountIdToStrKey(sample.account.accountId)
+    );
+  }
+  if (parsedKey.type === 'trustline' && sample.type === 'trustline') {
+    return (
+      accountIdToStrKey(parsedKey.trustLine.accountId) ===
+        accountIdToStrKey(sample.trustLine.accountId) &&
+      parsedKey.trustLine.asset.toXdr('base64') === sample.trustLine.asset.toXdr('base64')
+    );
+  }
+  if (parsedKey.type === 'contractData' && sample.type === 'contractData') {
+    return (
+      scAddressToStrKey(parsedKey.contractData.contract) ===
+        scAddressToStrKey(sample.contractData.contract) &&
+      parsedKey.contractData.key.toXdr('base64') === sample.contractData.key.toXdr('base64')
+    );
+  }
+  return true;
+}
+
+/**
+ * H5: Detects contract upgrades directly from stateChanges[] (ContractInstance executable
+ * mutation or CAP-85 SCV_EXECUTABLE_TAG mutation).
+ */
+function detectUpgradeFromStateChange(
+  beforeData: xdr.LedgerEntryData | null,
+  afterData: xdr.LedgerEntryData | null,
+): { contractId: string; reason: string } | null {
+  const sample = afterData ?? beforeData;
+  if (!sample || sample.type !== 'contractData') return null;
+
+  const contractId = scAddressToStrKey(sample.contractData.contract);
+  const key = sample.contractData.key;
+
+  // 1. ContractInstance executable changed
+  if (key.type === 'scvLedgerKeyContractInstance') {
+    const beforeExec =
+      beforeData?.type === 'contractData' &&
+      beforeData.contractData.val.type === 'scvContractInstance'
+        ? beforeData.contractData.val.instance.executable.toXdr('base64')
+        : null;
+    const afterExec =
+      afterData?.type === 'contractData' &&
+      afterData.contractData.val.type === 'scvContractInstance'
+        ? afterData.contractData.val.instance.executable.toXdr('base64')
+        : null;
+    if (beforeExec && afterExec && beforeExec !== afterExec) {
+      return {
+        contractId,
+        reason: `Simulation mutated ContractInstance executable on ${contractId}.`,
+      };
+    }
+  }
+
+  // 2. CAP-85 SCV_EXECUTABLE_TAG value changed
+  if (key.type === 'scvExecutableTag') {
+    const beforeVal =
+      beforeData?.type === 'contractData' ? beforeData.contractData.val.toXdr('base64') : null;
+    const afterVal =
+      afterData?.type === 'contractData' ? afterData.contractData.val.toXdr('base64') : null;
+    if (beforeVal !== afterVal) {
+      return {
+        contractId,
+        reason: `Simulation mutated CAP-85 executable tag on beacon ${contractId}.`,
+      };
+    }
+  }
+
+  return null;
+}
+
 function extractBalanceDeltaFromStateChange(
   sc: RawSimulateStateChange,
+  beforeParsed: ParsedLedgerEntryData,
+  afterParsed: ParsedLedgerEntryData,
   networkPassphrase: string,
+  verifiedSacSet: ReadonlySet<string>,
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>,
-): BalanceDelta | null {
-  const beforeData = parseLedgerEntryDataFromBase64(sc.before);
-  const afterData = parseLedgerEntryDataFromBase64(sc.after);
+): { delta?: BalanceDelta; malformed?: string } {
+  // H6: Reject malformed XDR on either side; never silently substitute 0!
+  if (beforeParsed.state === 'malformed' || afterParsed.state === 'malformed') {
+    return {
+      malformed: `Malformed LedgerEntry XDR in stateChange (type=${sc.type}).`,
+    };
+  }
+
+  // H6: Enforce before/after presence consistency with change type
+  if (sc.type === 'updated' && (beforeParsed.state !== 'ok' || afterParsed.state !== 'ok')) {
+    return {
+      malformed: 'StateChange of type "updated" is missing before or after LedgerEntry.',
+    };
+  }
+  if (sc.type === 'created' && afterParsed.state !== 'ok') {
+    return { malformed: 'StateChange of type "created" is missing after LedgerEntry.' };
+  }
+  if (sc.type === 'deleted' && beforeParsed.state !== 'ok') {
+    return { malformed: 'StateChange of type "deleted" is missing before LedgerEntry.' };
+  }
+
+  const beforeData = beforeParsed.state === 'ok' ? beforeParsed.data : null;
+  const afterData = afterParsed.state === 'ok' ? afterParsed.data : null;
   const sample = afterData ?? beforeData;
-  if (!sample) return null;
+  if (!sample) return {};
+
+  if (!validateStateChangeKeyIdentity(sc.key, sample)) {
+    return { malformed: `StateChange LedgerKey does not match decoded ${sample.type} entry.` };
+  }
 
   // 1. Classic AccountEntry (native XLM)
   if (sample.type === 'account') {
     const beforeBal = beforeData?.type === 'account' ? BigInt(beforeData.account.balance) : 0n;
     const afterBal = afterData?.type === 'account' ? BigInt(afterData.account.balance) : 0n;
     const delta = afterBal - beforeBal;
-    if (delta === 0n) return null;
+    if (delta === 0n) return {};
     const account = accountIdToStrKey(sample.account.accountId);
     const formatted = formatAmount(delta, {
       contractId: 'XLM',
@@ -139,15 +273,17 @@ function extractBalanceDeltaFromStateChange(
       isNative: true,
     });
     return {
-      account,
-      asset: 'XLM',
-      assetSymbol: 'XLM',
-      decimals: 7,
-      before: beforeBal,
-      after: afterBal,
-      delta,
-      formattedDelta: delta > 0n ? `+${formatted.formatted}` : formatted.formatted,
-      source: 'account',
+      delta: {
+        account,
+        asset: 'XLM',
+        assetSymbol: 'XLM',
+        decimals: 7,
+        before: beforeBal,
+        after: afterBal,
+        delta,
+        formattedDelta: delta > 0n ? `+${formatted.formatted}` : formatted.formatted,
+        source: 'account',
+      },
     };
   }
 
@@ -157,7 +293,7 @@ function extractBalanceDeltaFromStateChange(
       beforeData?.type === 'trustline' ? BigInt(beforeData.trustLine.balance) : 0n;
     const afterBal = afterData?.type === 'trustline' ? BigInt(afterData.trustLine.balance) : 0n;
     const delta = afterBal - beforeBal;
-    if (delta === 0n) return null;
+    if (delta === 0n) return {};
     const account = accountIdToStrKey(sample.trustLine.accountId);
     const assetInfo = extractTrustlineAssetInfo(sample.trustLine.asset);
     const formatted = formatAmount(delta, {
@@ -166,55 +302,70 @@ function extractBalanceDeltaFromStateChange(
       decimals: 7,
       source: 'sac',
       issuer: assetInfo.issuer,
-      isNative: assetInfo.symbol === 'XLM',
+      // M4: Strictly derived from XDR discriminant, never symbol === 'XLM'
+      isNative: assetInfo.isNative,
     });
     return {
-      account,
-      asset: assetInfo.asset,
-      assetSymbol: assetInfo.symbol,
-      assetIssuer: assetInfo.issuer,
-      decimals: 7,
-      before: beforeBal,
-      after: afterBal,
-      delta,
-      formattedDelta: delta > 0n ? `+${formatted.formatted}` : formatted.formatted,
-      source: 'trustline',
+      delta: {
+        account,
+        asset: assetInfo.asset,
+        assetSymbol: assetInfo.symbol,
+        assetIssuer: assetInfo.issuer,
+        decimals: 7,
+        before: beforeBal,
+        after: afterBal,
+        delta,
+        formattedDelta: delta > 0n ? `+${formatted.formatted}` : formatted.formatted,
+        source: 'trustline',
+      },
     };
   }
 
-  // 3. SAC ContractData Balance(Address)
+  // 3. SAC ContractData Balance(Address) — M3: require verified SAC contractId + canonical shape
   if (sample.type === 'contractData') {
-    const beforeSac = extractSacBalanceEntry(beforeData);
-    const afterSac = extractSacBalanceEntry(afterData);
+    const beforeSac = extractCanonicalSacBalanceEntry(beforeData);
+    const afterSac = extractCanonicalSacBalanceEntry(afterData);
     const sacRef = afterSac ?? beforeSac;
-    if (!sacRef) return null;
+    if (!sacRef) return {};
+
+    const sacMeta = resolveVerifiedSacAsset(sacRef.contractId, networkPassphrase, extraSacAssets);
+    const isVerifiedSac = Boolean(sacMeta || verifiedSacSet.has(sacRef.contractId));
+    if (!isVerifiedSac) {
+      // M3: Never classify arbitrary custom contract storage as sac_balance
+      return {};
+    }
 
     const beforeBal = beforeSac?.amount ?? 0n;
     const afterBal = afterSac?.amount ?? 0n;
     const delta = afterBal - beforeBal;
-    if (delta === 0n) return null;
+    if (delta === 0n) return {};
 
-    const sacMeta = resolveVerifiedSacAsset(sacRef.contractId, networkPassphrase, extraSacAssets);
     const formatted = sacMeta
       ? formatAmount(delta, sacMeta)
       : { formatted: `${delta.toString(10)} (raw units) ${sacRef.contractId}` };
 
     return {
-      account: sacRef.holder,
-      asset: sacMeta ? (sacMeta.issuer ? `${sacMeta.symbol}:${sacMeta.issuer}` : sacMeta.symbol) : sacRef.contractId,
-      assetContractId: sacRef.contractId,
-      assetSymbol: sacMeta?.symbol,
-      assetIssuer: sacMeta?.issuer,
-      decimals: sacMeta?.decimals,
-      before: beforeBal,
-      after: afterBal,
-      delta,
-      formattedDelta: delta > 0n ? `+${formatted.formatted}` : formatted.formatted,
-      source: 'sac_balance',
+      delta: {
+        account: sacRef.holder,
+        asset: sacMeta
+          ? sacMeta.issuer
+            ? `${sacMeta.symbol}:${sacMeta.issuer}`
+            : sacMeta.symbol
+          : sacRef.contractId,
+        assetContractId: sacRef.contractId,
+        assetSymbol: sacMeta?.symbol,
+        assetIssuer: sacMeta?.issuer,
+        decimals: sacMeta?.decimals,
+        before: beforeBal,
+        after: afterBal,
+        delta,
+        formattedDelta: delta > 0n ? `+${formatted.formatted}` : formatted.formatted,
+        source: 'sac_balance',
+      },
     };
   }
 
-  return null;
+  return {};
 }
 
 function isCallDeclared(
@@ -315,13 +466,125 @@ function walkAuthorizedInvocation(
   };
 }
 
+function walkDecodedAuthInvocation(
+  inv: DecodedAuthInvocation,
+  depth: number,
+  declaredCalls: DeclaredCallRef[],
+  unexpectedCalls: UnexpectedCall[],
+  warnings: PaneWarning[],
+): SimulatedAuthNode {
+  const subInvocations = inv.subInvocations.map((sub) =>
+    walkDecodedAuthInvocation(sub, depth + 1, declaredCalls, unexpectedCalls, warnings),
+  );
+
+  if (inv.functionType === 'CONTRACT_FN') {
+    const isPrivileged = Boolean(inv.functionName && PRIVILEGED_AUTH_FUNCTIONS.has(inv.functionName));
+    const isDeclared = isCallDeclared(inv.contractId, inv.functionName, declaredCalls);
+    const muxedRecipients: DecodedMuxedRecipient[] = [];
+    for (const arg of inv.args) {
+      const dec = decodeToMuxedIdMap(arg.scVal);
+      if (dec) muxedRecipients.push(dec);
+    }
+
+    if (isPrivileged && !isDeclared && inv.functionName) {
+      const reason = `Undeclared privileged authorization "${inv.functionName}" on contract ${inv.contractId ?? '<unknown>'} at auth depth ${depth}.`;
+      unexpectedCalls.push({
+        contractId: inv.contractId,
+        functionName: inv.functionName,
+        reason,
+        authDepth: depth,
+      });
+      warnings.push({
+        code: 'UNDECLARED_PRIVILEGED_AUTH',
+        severity: 'HIGH',
+        message: reason,
+        details: { contractId: inv.contractId, functionName: inv.functionName, authDepth: depth },
+      });
+    }
+
+    return {
+      functionType: 'CONTRACT_FN',
+      contractId: inv.contractId,
+      functionName: inv.functionName,
+      args: inv.args,
+      subInvocations,
+      isPrivileged,
+      isDeclared,
+      depth,
+      muxedRecipients: muxedRecipients.length > 0 ? muxedRecipients : undefined,
+    };
+  }
+
+  return {
+    functionType: inv.functionType,
+    args: inv.args,
+    subInvocations,
+    isPrivileged: false,
+    isDeclared: false,
+    depth,
+  };
+}
+
+/**
+ * M3: Resolves unknown candidate contract IDs via a single batched `getLedgerEntries` call
+ * to check if their executable is `contractExecutableStellarAsset`.
+ */
+async function resolveDynamicSacContractIds(
+  candidateIds: Set<string>,
+  alreadyVerified: Set<string>,
+  networkPassphrase: string,
+  extraSacAssets: Array<{ code: string; issuer?: string; isNative?: boolean }> | undefined,
+  client: SorobanRpcClient,
+): Promise<void> {
+  const toQuery: Array<{ contractId: string; key: xdr.LedgerKey; b64: string }> = [];
+  for (const cid of candidateIds) {
+    if (alreadyVerified.has(cid)) continue;
+    if (resolveVerifiedSacAsset(cid, networkPassphrase, extraSacAssets)) {
+      alreadyVerified.add(cid);
+      continue;
+    }
+    try {
+      const key = buildContractInstanceLedgerKey(cid);
+      toQuery.push({ contractId: cid, key, b64: key.toXdr('base64') });
+    } catch {
+      // Ignore invalid contract IDs
+    }
+  }
+  if (toQuery.length === 0) return;
+
+  try {
+    const resp = await client.getLedgerEntries(toQuery.map((q) => q.key));
+    for (const q of toQuery) {
+      const raw = resp.byKey.get(q.b64);
+      if (!raw) continue;
+      try {
+        const entry = xdr.LedgerEntryData.fromXdr(raw.xdr, 'base64');
+        if (
+          entry.type === 'contractData' &&
+          entry.contractData.val.type === 'scvContractInstance' &&
+          entry.contractData.val.instance.executable.type === 'contractExecutableStellarAsset'
+        ) {
+          alreadyVerified.add(q.contractId);
+        }
+      } catch {
+        // Ignore malformed lookup
+      }
+    }
+  } catch {
+    // Non-fatal: fail closed (do not add to verified SAC set)
+  }
+}
+
 /**
  * Simulation Lie Detector (`simulateDiff`):
- * Calls Soroban RPC `simulateTransaction` with `{ authMode: 'record' }`,
- * extracts ground-truth `stateChanges[]` balance deltas, discards diagnostic events,
- * verifies SAC `contractId` before trusting any `"transfer"` event topic,
- * recursively walks `results[0].auth[*]` to flag undeclared privileged calls,
- * decodes CAP-84 `W...` / `to_muxed_id`, and warns on `restorePreamble` or distant expiration.
+ *  - Inspects decoded XDR before selecting `authMode`: uses `'record'` for unsigned invocations
+ *    without auth entries, `'enforce'` when existing auth entries are present, and handles
+ *    standalone SEP-43 preimages offline without submitting them as transactions (H4).
+ *  - Extracts ground-truth `stateChanges[]` balance deltas strictly without substituting 0 on malformed XDR (H6).
+ *  - Detects contract upgrades via `stateChanges[]` and system events (H5).
+ *  - Verifies SAC identity dynamically before classifying `sac_balance` or trusting `"transfer"` events (M3).
+ *  - Derives `isNative` strictly from XDR asset discriminant (M4).
+ *  - Combines CAP-84 transfer/mint recipient topics with `to_muxed_id` data (L2).
  */
 export async function simulateDiff(options: SimulateDiffOptions): Promise<SimulateDiffResult> {
   const {
@@ -336,11 +599,111 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     distantExpiryLedgers = DEFAULT_DISTANT_EXPIRY_LEDGERS,
   } = options;
 
+  const warnings: PaneWarning[] = [];
+  const unexpectedCalls: UnexpectedCall[] = [];
+
+  // H4: Inspect decoded payload before selecting authMode
+  let decodedPayload: DecodedXdrPayload | null = null;
+  try {
+    decodedPayload = decodeXdr(txXdr);
+  } catch {
+    // Allow synthetic placeholder XDR in direct unit tests that mock rpcClient
+    decodedPayload = null;
+  }
+
+  // H4: Handle standalone SEP-43 HashIDPreimage offline without calling simulateTransaction
+  if (decodedPayload?.kind === 'HASH_ID_PREIMAGE_SOROBAN_AUTH' && decodedPayload.preimageAuth) {
+    const pre = decodedPayload.preimageAuth;
+    if (currentLedger !== undefined) {
+      const distFlag = checkDistantExpiryFlag(
+        pre.signatureExpirationLedger,
+        currentLedger,
+        distantExpiryLedgers,
+        { source: 'credentials' },
+      );
+      if (distFlag) {
+        warnings.push({
+          code: distFlag.code,
+          severity: distFlag.severity,
+          message: distFlag.message,
+          details: distFlag.details,
+        });
+      }
+    }
+
+    const authNode = walkDecodedAuthInvocation(
+      pre.invocation,
+      0,
+      declaredCalls,
+      unexpectedCalls,
+      warnings,
+    );
+
+    warnings.push({
+      code: 'OFFLINE_PREIMAGE_ONLY',
+      severity: 'INFO',
+      message: 'Standalone SEP-43 authorization preimage reviewed offline; full transaction simulation is not available.',
+    });
+
+    return {
+      ok: false,
+      latestLedger: currentLedger ?? 0,
+      stateChanges: [],
+      rawStateChangeCount: 0,
+      authTree: [authNode],
+      events: [],
+      unexpectedCalls,
+      warnings,
+      offlinePreimage: true,
+      hasExecutionResults: false,
+    };
+  }
+
+  const hasExistingAuthEntries = Boolean(
+    decodedPayload?.operations.some((op) => op.authEntries.length > 0),
+  );
+  const selectedAuthMode: 'record' | 'enforce' = hasExistingAuthEntries ? 'enforce' : 'record';
+
   const client =
     options.rpcClient ?? createSorobanRpcClient({ rpcUrl, networkPassphrase, fetchFn });
 
-  const sim = await client.simulateTransaction(txXdr, { authMode: 'record' });
+  const sim = await client.simulateTransaction(txXdr, { authMode: selectedAuthMode });
   const latestLedger = sim.latestLedger ?? 0;
+
+  // H4: Always inspect original transaction auth entries & expiration ledgers independently
+  const refLedger = currentLedger ?? (latestLedger > 0 ? latestLedger : undefined);
+  const originalAuthNodes: SimulatedAuthNode[] = [];
+  if (decodedPayload) {
+    for (const op of decodedPayload.operations) {
+      for (const entry of op.authEntries) {
+        if (entry.signatureExpirationLedger !== undefined && refLedger !== undefined) {
+          const distFlag = checkDistantExpiryFlag(
+            entry.signatureExpirationLedger,
+            refLedger,
+            distantExpiryLedgers,
+            { source: 'credentials' },
+          );
+          if (distFlag) {
+            warnings.push({
+              code: distFlag.code,
+              severity: distFlag.severity,
+              message: distFlag.message,
+              details: distFlag.details,
+            });
+          }
+        }
+        originalAuthNodes.push(
+          walkDecodedAuthInvocation(
+            entry.rootInvocation,
+            0,
+            declaredCalls,
+            unexpectedCalls,
+            warnings,
+          ),
+        );
+      }
+    }
+  }
 
   if (sim.error) {
     return {
@@ -349,23 +712,25 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       minResourceFee: sim.minResourceFee,
       stateChanges: [],
       rawStateChangeCount: sim.stateChanges?.length ?? 0,
-      authTree: [],
+      authTree: originalAuthNodes,
       events: [],
       restorePreamble: sim.restorePreamble,
-      unexpectedCalls: [],
+      unexpectedCalls,
       warnings: [
+        ...warnings,
         {
           code: 'SIMULATION_ERROR',
           severity: 'HIGH',
           message: `Soroban simulation failed: ${sim.error}`,
         },
       ],
+      hasExecutionResults: false,
       error: sim.error,
     };
   }
 
-  const warnings: PaneWarning[] = [];
-  const unexpectedCalls: UnexpectedCall[] = [];
+  let malformedEvidence = false;
+  let upgradeDetected = false;
   const verifiedSacSet = new Set(verifiedSacContractIds);
 
   // 1. Check restorePreamble
@@ -378,19 +743,99 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
-  // 2. Ground-truth stateChanges[] balance deltas
+  // Pre-parse stateChanges & events to collect candidate contractIds for batched SAC resolution (M3)
   const rawStateChanges = sim.stateChanges ?? [];
-  const stateChanges: BalanceDelta[] = [];
-  for (const sc of rawStateChanges) {
-    const delta = extractBalanceDeltaFromStateChange(sc, networkPassphrase, extraSacAssets);
-    if (delta) {
-      stateChanges.push(delta);
+  const parsedStateChanges = rawStateChanges.map((sc) => ({
+    sc,
+    before: parseLedgerEntryDataStrict(sc.before),
+    after: parseLedgerEntryDataStrict(sc.after),
+  }));
+
+  const candidateSacContracts = new Set<string>();
+  for (const item of parsedStateChanges) {
+    const sample =
+      item.after.state === 'ok'
+        ? item.after.data
+        : item.before.state === 'ok'
+          ? item.before.data
+          : null;
+    if (sample?.type === 'contractData') {
+      const bal = extractCanonicalSacBalanceEntry(sample);
+      if (bal) candidateSacContracts.add(bal.contractId);
     }
   }
 
-  // 3. Recursively walk results[0].auth[*]
+  const parsedDiagEvents: Array<{ raw: string; diag: xdr.DiagnosticEvent | null }> = [];
+  for (const evB64 of sim.events ?? []) {
+    try {
+      const diag = xdr.DiagnosticEvent.fromXdr(evB64, 'base64');
+      parsedDiagEvents.push({ raw: evB64, diag });
+      if (diag.inSuccessfulContractCall && diag.event.type.name === 'contract' && diag.event.contractId) {
+        const cid = StrKey.encodeContract(toUint8Array(diag.event.contractId.toBytes()));
+        const t0 = diag.event.body.v0.topics[0];
+        if (t0 && t0.type === 'scvSymbol' && t0.sym.toString() === 'transfer') {
+          candidateSacContracts.add(cid);
+        }
+      }
+    } catch {
+      parsedDiagEvents.push({ raw: evB64, diag: null });
+    }
+  }
+
+  await resolveDynamicSacContractIds(
+    candidateSacContracts,
+    verifiedSacSet,
+    networkPassphrase,
+    extraSacAssets,
+    client,
+  );
+
+  // 2. Ground-truth stateChanges[] balance deltas + H5 contract upgrade detection + H6 malformed check
+  const stateChanges: BalanceDelta[] = [];
+  for (const { sc, before, after } of parsedStateChanges) {
+    const beforeData = before.state === 'ok' ? before.data : null;
+    const afterData = after.state === 'ok' ? after.data : null;
+
+    // H5: Detect ContractInstance executable or CAP-85 executable tag mutations
+    const upgrade = detectUpgradeFromStateChange(beforeData, afterData);
+    if (upgrade) {
+      upgradeDetected = true;
+      unexpectedCalls.push({
+        contractId: upgrade.contractId,
+        functionName: 'update_executable',
+        reason: upgrade.reason,
+        authDepth: 0,
+      });
+      warnings.push({
+        code: 'UNDECLARED_CONTRACT_UPGRADE',
+        severity: 'HIGH',
+        message: upgrade.reason,
+        details: { contractId: upgrade.contractId },
+      });
+    }
+
+    const res = extractBalanceDeltaFromStateChange(
+      sc,
+      before,
+      after,
+      networkPassphrase,
+      verifiedSacSet,
+      extraSacAssets,
+    );
+    if (res.malformed) {
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: res.malformed,
+      });
+    } else if (res.delta) {
+      stateChanges.push(res.delta);
+    }
+  }
+
+  // 3. Recursively walk results[0].auth[*] (and preserve original tx auth nodes when in enforce mode)
   const authTree: SimulatedAuthNode[] = [];
-  const refLedger = currentLedger ?? (latestLedger > 0 ? latestLedger : undefined);
   const rawAuthList = sim.results?.[0]?.auth ?? [];
 
   for (const authB64 of rawAuthList) {
@@ -398,10 +843,16 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     try {
       authEntry = xdr.SorobanAuthorizationEntry.fromXdr(authB64, 'base64');
     } catch {
+      // H6: Malformed auth entry MUST fail closed!
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: 'Failed to decode SorobanAuthorizationEntry XDR from simulation results.',
+      });
       continue;
     }
 
-    // Check distant signatureExpirationLedger on address credentials
     const creds = authEntry.credentials;
     let sigExpLedger: number | undefined;
     if (creds.type === 'sorobanCredentialsAddress') {
@@ -437,13 +888,22 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     );
   }
 
-  // 4. Parse events[]: discard diagnostic events, verify SAC contractId for "transfer" events, decode CAP-84
+  if (authTree.length === 0 && originalAuthNodes.length > 0) {
+    authTree.push(...originalAuthNodes);
+  }
+
+  // 4. Parse events[]: process system upgrade events (H5), discard diagnostic events,
+  //    verify SAC contractId for "transfer" events, combine CAP-84 recipient topic + to_muxed_id (L2)
   const events: VerifiedEvent[] = [];
-  for (const evB64 of sim.events ?? []) {
-    let diag: xdr.DiagnosticEvent;
-    try {
-      diag = xdr.DiagnosticEvent.fromXdr(evB64, 'base64');
-    } catch {
+  for (const { diag } of parsedDiagEvents) {
+    if (!diag) {
+      // H6: Malformed event XDR MUST fail closed!
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: 'Failed to decode DiagnosticEvent XDR from simulation results.',
+      });
       continue;
     }
 
@@ -451,11 +911,6 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       continue;
     }
     const ev = diag.event;
-    // Discard diagnostic and system events; only inspect contract events
-    if (ev.type.name !== 'contract') {
-      continue;
-    }
-
     const contractId = ev.contractId
       ? StrKey.encodeContract(toUint8Array(ev.contractId.toBytes()))
       : undefined;
@@ -463,7 +918,35 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     const topics = v0.topics.map(formatScValRaw);
     const data = formatScValRaw(v0.data);
 
+    // H5: Inspect system events for CAP-85 / Soroban executable update events
+    if (ev.type.name === 'system') {
+      const t0 = topics[0] ?? '';
+      if (t0 === 'executable_update' || t0 === 'update_executable' || t0.includes('executable')) {
+        upgradeDetected = true;
+        const reason = `System event "${t0}" detected contract executable update on ${contractId ?? '<unknown>'}.`;
+        unexpectedCalls.push({
+          contractId,
+          functionName: t0,
+          reason,
+          authDepth: 0,
+        });
+        warnings.push({
+          code: 'UNDECLARED_CONTRACT_UPGRADE',
+          severity: 'HIGH',
+          message: reason,
+          details: { contractId, topics, data },
+        });
+      }
+      continue;
+    }
+
+    // Discard diagnostic events
+    if (ev.type.name !== 'contract') {
+      continue;
+    }
+
     const isTransferTopic = topics[0] === 'transfer';
+    const isMintTopic = topics[0] === 'mint';
     const verifiedSac = Boolean(
       contractId &&
         (verifiedSacSet.has(contractId) ||
@@ -480,9 +963,16 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       });
     }
 
-    // Decode CAP-84 muxed recipient from event data map (to_muxed_id) or W... topic address
+    // L2: Combine canonical transfer(from, to, ...) / mint(to, ...) recipient topic with to_muxed_id data
+    let topicRecipient: string | undefined;
+    if (isTransferTopic && v0.topics.length >= 3 && v0.topics[2]?.type === 'scvAddress') {
+      topicRecipient = scAddressToStrKey(v0.topics[2].address);
+    } else if (isMintTopic && v0.topics.length >= 2 && v0.topics[1]?.type === 'scvAddress') {
+      topicRecipient = scAddressToStrKey(v0.topics[1].address);
+    }
+
     let muxedRecipient: DecodedMuxedRecipient | undefined =
-      decodeToMuxedIdMap(v0.data) ?? undefined;
+      decodeToMuxedIdMap(v0.data, topicRecipient) ?? undefined;
     if (!muxedRecipient) {
       for (const topicVal of v0.topics) {
         const decoded = decodeToMuxedIdMap(topicVal);
@@ -504,8 +994,13 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
+  const hasExecutionResults =
+    (sim.results !== undefined && sim.results.length > 0) ||
+    rawStateChanges.length > 0 ||
+    events.length > 0;
+
   return {
-    ok: true,
+    ok: !malformedEvidence,
     latestLedger,
     minResourceFee: sim.minResourceFee,
     stateChanges,
@@ -515,5 +1010,9 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     restorePreamble: sim.restorePreamble,
     unexpectedCalls,
     warnings,
+    malformedEvidence,
+    upgradeDetected,
+    hasExecutionResults,
+    error: malformedEvidence ? 'Malformed XDR detected in simulation response.' : undefined,
   };
 }

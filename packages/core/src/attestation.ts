@@ -55,6 +55,8 @@ export interface VerifyAttestationOptions {
   curators: string[];
   /** Curators whose active matching attestations earn green TRUSTED_ATTESTATION. */
   trustedCurators: string[];
+  /** Optional cache scope (e.g., networkPassphrase + registryContractId) to prevent cross-network collisions (M7). */
+  cacheScope?: string;
   cache?: AttestationCache;
   cacheTtlMs?: number;
   skipCache?: boolean;
@@ -87,27 +89,39 @@ export async function verifyAttestation(
 
   const expectedHex = descriptorSha256.toLowerCase();
   const trustedSet = new Set(trustedCurators);
-  const cacheKey = `${wasmHash.toLowerCase()}:${expectedHex}:${curators.join(',')}:${trustedCurators.join(',')}`;
+  const scopePrefix = opts.cacheScope ? `${opts.cacheScope}:` : '';
+  const cacheKey = `${scopePrefix}${wasmHash.toLowerCase()}:${expectedHex}:${curators.join(',')}:${trustedCurators.join(',')}`;
 
   if (!skipCache) {
     const cached = cache.get(cacheKey, now);
     if (cached) return cached;
   }
 
-  // Evaluate trusted curators first, then any other queried curators.
+  // Evaluate ALL trusted curators before returning TRUSTED_ATTESTATION so 1-veto revocation always wins (M7).
   const orderedCurators = [
     ...curators.filter((c) => trustedSet.has(c)),
     ...curators.filter((c) => !trustedSet.has(c)),
   ];
 
+  let trustedMatch: { curator: string; attestation: OnChainAttestation } | null = null;
   let untrustedMatch: { curator: string; attestation: OnChainAttestation } | null = null;
   let hashMismatch: { curator: string; attestation: OnChainAttestation } | null = null;
+  let rpcError: unknown = null;
 
   for (const curator of orderedCurators) {
-    const [attestation, hashRevoked] = await Promise.all([
-      provider.getAttestation(wasmHash, curator),
-      provider.isHashRevoked(curator, expectedHex),
-    ]);
+    let attestation: OnChainAttestation | null;
+    let hashRevoked: boolean;
+    try {
+      [attestation, hashRevoked] = await Promise.all([
+        provider.getAttestation(wasmHash, curator),
+        provider.isHashRevoked(curator, expectedHex),
+      ]);
+    } catch (err) {
+      if (trustedSet.has(curator)) {
+        rpcError = err;
+      }
+      continue;
+    }
 
     // Permanent revoked-hash blocklist check (M1 RevokedHashKey)
     if (hashRevoked || attestation?.revoked === true) {
@@ -140,19 +154,12 @@ export async function verifyAttestation(
       continue;
     }
 
-    // Active + hash match
+    // Active + hash match: defer returning TRUSTED_ATTESTATION until all trusted curators are evaluated (M7)
     if (trustedSet.has(curator)) {
-      const result: AttestationVerificationResult = {
-        state: 'TRUSTED_ATTESTATION',
-        forceRawFallback: false,
-        curator,
-        attestation,
-        expectedSha256: expectedHex,
-        actualSha256: actualHex,
-        fromCache: false,
-      };
-      cache.set(cacheKey, result, cacheTtlMs, now);
-      return result;
+      if (!trustedMatch) {
+        trustedMatch = { curator, attestation };
+      }
+      continue;
     }
 
     if (!untrustedMatch) {
@@ -170,6 +177,31 @@ export async function verifyAttestation(
       actualSha256: hashMismatch.attestation.descriptorSha256.toLowerCase(),
       fromCache: false,
       reason: `On-chain descriptor_sha256 (${hashMismatch.attestation.descriptorSha256}) does not match descriptor bytes (${expectedHex}).`,
+    };
+    cache.set(cacheKey, result, cacheTtlMs, now);
+    return result;
+  }
+
+  // M7: Do not return TRUSTED_ATTESTATION if any trusted curator lookup failed via RPC
+  if (rpcError) {
+    return {
+      state: 'UNATTESTED_DESCRIPTOR',
+      forceRawFallback: false,
+      expectedSha256: expectedHex,
+      fromCache: false,
+      reason: `Trusted curator lookup failed: ${rpcError instanceof Error ? rpcError.message : String(rpcError)}`,
+    };
+  }
+
+  if (trustedMatch) {
+    const result: AttestationVerificationResult = {
+      state: 'TRUSTED_ATTESTATION',
+      forceRawFallback: false,
+      curator: trustedMatch.curator,
+      attestation: trustedMatch.attestation,
+      expectedSha256: expectedHex,
+      actualSha256: trustedMatch.attestation.descriptorSha256.toLowerCase(),
+      fromCache: false,
     };
     cache.set(cacheKey, result, cacheTtlMs, now);
     return result;

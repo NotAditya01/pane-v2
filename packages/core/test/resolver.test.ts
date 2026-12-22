@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2';
 import { Address, Networks, StrKey, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -6,6 +7,7 @@ import {
   buildContractCodeLedgerKey,
   buildContractInstanceLedgerKey,
   buildExecutableTagLedgerKey,
+  bytesToHex,
   computeSacContractId,
   createSorobanRpcClient,
   fetchContractCode,
@@ -111,7 +113,7 @@ describe('rpc & resolver', () => {
     const k1 = buildContractInstanceLedgerKey(CONTRACT_A);
     const res = await client.getLedgerEntries([k1, k1]); // deduped
     expect(res.latestLedger).toBe(123);
-    const sim = await client.simulateTransaction('AAAA');
+    const sim = await client.simulateTransaction('AAAA', { authMode: 'record' });
     expect(sim.latestLedger).toBe(124);
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
@@ -200,15 +202,16 @@ describe('rpc & resolver', () => {
   });
 
   it('caches immutable ContractCode bytes in LRU cache', async () => {
-    const codeKey = buildContractCodeLedgerKey(HASH_LIVE).toXdr('base64');
     const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const realHash = bytesToHex(sha256(wasmBytes));
+    const codeKey = buildContractCodeLedgerKey(realHash).toXdr('base64');
     const rpcClient = makeMockRpcClient({
-      [codeKey]: makeCodeEntryXdr(HASH_LIVE, wasmBytes),
+      [codeKey]: makeCodeEntryXdr(realHash, wasmBytes),
     });
     const cache = new ContractCodeLruCache(2);
 
     const first = await fetchContractCode({
-      wasmHash: HASH_LIVE,
+      wasmHash: realHash,
       networkPassphrase: Networks.TESTNET,
       rpcClient,
       cache,
@@ -217,7 +220,7 @@ describe('rpc & resolver', () => {
     expect(first.wasmBytes).toEqual(wasmBytes);
 
     const second = await fetchContractCode({
-      wasmHash: HASH_LIVE,
+      wasmHash: realHash,
       networkPassphrase: Networks.TESTNET,
       rpcClient,
       cache,
@@ -229,6 +232,6 @@ describe('rpc & resolver', () => {
     cache.set('cc'.repeat(32), new Uint8Array([1]));
     cache.set('dd'.repeat(32), new Uint8Array([2]));
     expect(cache.size).toBe(2);
-    expect(cache.has(HASH_LIVE)).toBe(false);
+    expect(cache.has(realHash)).toBe(false);
   });
 });

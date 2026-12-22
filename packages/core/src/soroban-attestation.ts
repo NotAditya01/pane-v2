@@ -110,7 +110,7 @@ export function createSorobanAttestationProvider(
     const server = new rpc.Server(rpcUrl, { timeout: timeoutMs });
     const sim = await server.simulateTransaction(tx);
     if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
-      return null;
+      throw new Error(`Soroban RPC simulation failed for ${fn} on ${contractId}.`);
     }
     return sim.result.retval;
   }
@@ -118,30 +118,22 @@ export function createSorobanAttestationProvider(
   return {
     async getAttestation(wasmHash: string, curator: string): Promise<OnChainAttestation | null> {
       if (!isHex32(wasmHash)) return null;
-      try {
-        const retval = await callReadOnly(
-          'get',
-          xdr.ScVal.scvBytes(hexToBytes(wasmHash)),
-          Address.fromString(curator).toScVal(),
-        );
-        return decodeAttestationScVal(retval, wasmHash, curator);
-      } catch {
-        return null;
-      }
+      const retval = await callReadOnly(
+        'get',
+        xdr.ScVal.scvBytes(hexToBytes(wasmHash)),
+        Address.fromString(curator).toScVal(),
+      );
+      return decodeAttestationScVal(retval, wasmHash, curator);
     },
 
     async isHashRevoked(curator: string, descriptorSha256: string): Promise<boolean> {
       if (!isHex32(descriptorSha256)) return false;
-      try {
-        const retval = await callReadOnly(
-          'is_hash_revoked',
-          Address.fromString(curator).toScVal(),
-          xdr.ScVal.scvBytes(hexToBytes(descriptorSha256)),
-        );
-        return decodeBoolScVal(retval);
-      } catch {
-        return false;
-      }
+      const retval = await callReadOnly(
+        'is_hash_revoked',
+        Address.fromString(curator).toScVal(),
+        xdr.ScVal.scvBytes(hexToBytes(descriptorSha256)),
+      );
+      return decodeBoolScVal(retval);
     },
   };
 }

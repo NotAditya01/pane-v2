@@ -159,11 +159,13 @@ export function createSorobanRpcClient(
       txXdrBase64: string,
       simOpts?: { authMode?: 'enforce' | 'record' | 'record_allow_nonroot' },
     ): Promise<RawSimulateTransactionResult> {
-      const authMode = simOpts?.authMode ?? 'record';
-      const res = await callRpc<RawSimulateTransactionResult>('simulateTransaction', {
+      const params: Record<string, unknown> = {
         transaction: txXdrBase64,
-        authMode,
-      });
+      };
+      if (simOpts?.authMode) {
+        params.authMode = simOpts.authMode;
+      }
+      const res = await callRpc<RawSimulateTransactionResult>('simulateTransaction', params);
       return {
         latestLedger: res.latestLedger ?? 0,
         error: res.error,

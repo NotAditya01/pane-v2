@@ -17,29 +17,29 @@ export const WASM_VALTYPE_F64 = 0x7c;
 
 const WASM_EXPORT_KIND_FUNC = 0x00;
 
-const STANDARD_INTERNAL_EXPORTS = new Set([
-  'memory',
-  '_',
+const STANDARD_INTERNAL_FUNC_EXPORTS = new Set([
   '__constructor',
   '__check_auth',
   '__wasm_call_ctors',
   '__wasm_init_memory',
   '__wasm_apply_data_relocs',
-  '__indirect_function_table',
 ]);
 
-const STANDARD_INTERNAL_PREFIX_RE =
-  /^__(?:constructor|check_auth|wasm_|stack_|heap_|data_|dso_|rodata_|global_|tls_|table_)/;
+const STANDARD_INTERNAL_FUNC_PREFIX_RE = /^__wasm_/;
 
 /**
  * Returns true if an export name/kind is a standard Soroban / LLVM internal export
  * rather than a user-callable contract entrypoint.
+ * Never exempts user-callable functions (`kind === 0x00`) named `memory` or `_`.
  */
 export function isStandardInternalWasmExport(name: string, kind: number): boolean {
   if (kind !== WASM_EXPORT_KIND_FUNC) {
     return true;
   }
-  return STANDARD_INTERNAL_EXPORTS.has(name) || STANDARD_INTERNAL_PREFIX_RE.test(name);
+  return (
+    STANDARD_INTERNAL_FUNC_EXPORTS.has(name) ||
+    STANDARD_INTERNAL_FUNC_PREFIX_RE.test(name)
+  );
 }
 
 interface BinaryCursor {
@@ -198,24 +198,31 @@ export function inspectWasm(
         // Custom section
         const customName = readName(secCursor);
         if (customName === 'contractspecv0') {
-          foundContractSpecSection = true;
-          const payload = wasmBytes.subarray(secCursor.offset, secCursor.end);
-          if (payload.length === 0) {
+          if (foundContractSpecSection) {
             issues.push({
               code: 'SPEC_MALFORMED',
-              message: 'Custom section "contractspecv0" is empty.',
+              message: 'Multiple "contractspecv0" custom sections are not allowed (SEP-48).',
             });
           } else {
-            try {
-              const decoded = xdr.decodeStream(xdr.ScSpecEntry, payload);
-              specEntries.push(...decoded);
-            } catch (err) {
+            foundContractSpecSection = true;
+            const payload = wasmBytes.subarray(secCursor.offset, secCursor.end);
+            if (payload.length === 0) {
               issues.push({
                 code: 'SPEC_MALFORMED',
-                message: `Malformed XDR or trailing bytes in "contractspecv0": ${
-                  err instanceof Error ? err.message : String(err)
-                }`,
+                message: 'Custom section "contractspecv0" is empty.',
               });
+            } else {
+              try {
+                const decoded = xdr.decodeStream(xdr.ScSpecEntry, payload);
+                specEntries.push(...decoded);
+              } catch (err) {
+                issues.push({
+                  code: 'SPEC_MALFORMED',
+                  message: `Malformed XDR or trailing bytes in "contractspecv0": ${
+                    err instanceof Error ? err.message : String(err)
+                  }`,
+                });
+              }
             }
           }
         }
@@ -238,6 +245,11 @@ export function inspectWasm(
             resultTypes.push(readByte(secCursor));
           }
           funcTypes.push({ paramTypes, resultTypes });
+        }
+        if (secCursor.offset !== secCursor.end) {
+          throw new Error(
+            `Wasm Type section has ${secCursor.end - secCursor.offset} trailing byte(s).`,
+          );
         }
       } else if (sectionId === 2) {
         // Import section
@@ -264,11 +276,21 @@ export function inspectWasm(
             throw new Error(`Unknown Wasm import kind 0x${kind.toString(16)}.`);
           }
         }
+        if (secCursor.offset !== secCursor.end) {
+          throw new Error(
+            `Wasm Import section has ${secCursor.end - secCursor.offset} trailing byte(s).`,
+          );
+        }
       } else if (sectionId === 3) {
         // Function section
         const count = readU32Leb128(secCursor);
         for (let i = 0; i < count; i++) {
           definedFuncTypeIndices.push(readU32Leb128(secCursor));
+        }
+        if (secCursor.offset !== secCursor.end) {
+          throw new Error(
+            `Wasm Function section has ${secCursor.end - secCursor.offset} trailing byte(s).`,
+          );
         }
       } else if (sectionId === 7) {
         // Export section
@@ -278,6 +300,11 @@ export function inspectWasm(
           const kind = readByte(secCursor);
           const index = readU32Leb128(secCursor);
           rawExports.push({ name, kind, index });
+        }
+        if (secCursor.offset !== secCursor.end) {
+          throw new Error(
+            `Wasm Export section has ${secCursor.end - secCursor.offset} trailing byte(s).`,
+          );
         }
       }
 
@@ -328,6 +355,31 @@ export function inspectWasm(
       code: 'SPEC_MALFORMED',
       message: 'Wasm binary is missing the custom "contractspecv0" SEP-48 section.',
     });
+  }
+
+  // Check for duplicate UDT definitions in contractspecv0 (M5)
+  const seenUdtNames = new Set<string>();
+  for (const entry of specEntries) {
+    let udtName: string | null = null;
+    if (entry.type === 'scSpecEntryUdtStructV0') {
+      udtName = entry.udtStructV0.name.toString();
+    } else if (entry.type === 'scSpecEntryUdtUnionV0') {
+      udtName = entry.udtUnionV0.name.toString();
+    } else if (entry.type === 'scSpecEntryUdtEnumV0') {
+      udtName = entry.udtEnumV0.name.toString();
+    } else if (entry.type === 'scSpecEntryUdtErrorEnumV0') {
+      udtName = entry.udtErrorEnumV0.name.toString();
+    }
+    if (udtName !== null) {
+      if (seenUdtNames.has(udtName)) {
+        issues.push({
+          code: 'SPEC_MALFORMED',
+          message: `Duplicate UDT definition "${udtName}" in "contractspecv0" SEP-48 section.`,
+        });
+      } else {
+        seenUdtNames.add(udtName);
+      }
+    }
   }
 
   // Parse SEP-48 entries and check for duplicate function names

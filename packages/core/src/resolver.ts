@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2';
 import { Address, xdr } from '@stellar/stellar-sdk';
 import { bytesToHex, hexToBytes, toUint8Array } from './bytes.js';
 import { createSorobanRpcClient } from './rpc.js';
@@ -14,6 +15,7 @@ export const DEFAULT_CONTRACT_CODE_LRU_CAPACITY = 64;
 
 /**
  * In-memory LRU cache for immutable `ContractCode` Wasm bytes keyed by 64-hex Wasm hash.
+ * Copies bytes on both insertion and retrieval so callers cannot mutate cached entries (M2).
  */
 export class ContractCodeLruCache {
   private readonly store = new Map<string, Uint8Array>();
@@ -28,14 +30,15 @@ export class ContractCodeLruCache {
     const key = wasmHash.toLowerCase();
     const hit = this.store.get(key);
     if (!hit) return null;
-    // Refresh recency
+    // Refresh recency and return a defensive copy
     this.store.delete(key);
     this.store.set(key, hit);
-    return hit;
+    return new Uint8Array(hit);
   }
 
   set(wasmHash: string, wasmBytes: Uint8Array): void {
     const key = wasmHash.toLowerCase();
+    const copy = new Uint8Array(toUint8Array(wasmBytes));
     if (this.store.has(key)) {
       this.store.delete(key);
     } else if (this.store.size >= this.maxEntries) {
@@ -44,7 +47,11 @@ export class ContractCodeLruCache {
         this.store.delete(oldestKey);
       }
     }
-    this.store.set(key, toUint8Array(wasmBytes));
+    this.store.set(key, copy);
+  }
+
+  delete(wasmHash: string): boolean {
+    return this.store.delete(wasmHash.toLowerCase());
   }
 
   has(wasmHash: string): boolean {
@@ -77,10 +84,11 @@ export function buildContractInstanceLedgerKey(contractId: string): xdr.LedgerKe
 
 /**
  * Builds the persistent `LedgerKey` for a CAP-85 `SCV_EXECUTABLE_TAG(tag)` entry on the beacon owner.
+ * Accepts raw `XdrString` / `Uint8Array` or `string` to preserve exact raw tag bytes (H7).
  */
 export function buildExecutableTagLedgerKey(
   executableOwner: xdr.ScAddress | string,
-  tag: string,
+  tag: string | Uint8Array | xdr.XdrString,
 ): xdr.LedgerKey {
   const ownerScAddr =
     typeof executableOwner === 'string'
@@ -106,6 +114,19 @@ export function buildContractCodeLedgerKey(wasmHash: string): xdr.LedgerKey {
   );
 }
 
+function formatTagForDisplay(tag: xdr.XdrString): string {
+  const bytes = toUint8Array(tag.bytes);
+  let printable = true;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    if (b < 0x20 || b > 0x7e) {
+      printable = false;
+      break;
+    }
+  }
+  return printable ? tag.toString() : `0x${bytesToHex(bytes)}`;
+}
+
 export interface ResolveContractExecutableOptions {
   contractId: string;
   networkPassphrase: string;
@@ -116,17 +137,14 @@ export interface ResolveContractExecutableOptions {
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
 }
 
+/**
+ * CAP-85 specifies persistent 32-byte `scvBytes` for `SCV_EXECUTABLE_TAG` entries (H7).
+ */
 function extractWasmHashFromTagVal(val: xdr.ScVal): string | null {
   if (val.type === 'scvBytes') {
     const bytes = toUint8Array(val.bytes.toBytes());
     if (bytes.length === 32) {
       return bytesToHex(bytes).toLowerCase();
-    }
-  }
-  if (val.type === 'scvContractInstance') {
-    const exec = val.instance.executable;
-    if (exec.type === 'contractExecutableWasm') {
-      return bytesToHex(exec.wasmHash.toBytes()).toLowerCase();
     }
   }
   return null;
@@ -183,6 +201,14 @@ export async function resolveContractExecutable(
     throw new Error(`Unexpected ledger entry type "${entryData.type}" for ContractInstance.`);
   }
 
+  // Validate decoded identity matches requested contract & instance key (H6)
+  if (
+    scAddressToStrKey(entryData.contractData.contract) !== contractId ||
+    entryData.contractData.key.type !== 'scvLedgerKeyContractInstance'
+  ) {
+    throw new Error(`ContractInstance ledger entry identity mismatch for ${contractId}.`);
+  }
+
   const instanceVal = entryData.contractData.val;
   if (instanceVal.type !== 'scvContractInstance') {
     throw new Error(`Expected scvContractInstance, got "${instanceVal.type}".`);
@@ -191,6 +217,7 @@ export async function resolveContractExecutable(
   const executable = instanceVal.instance.executable;
   const warnings: PaneWarning[] = [];
   let latestLedger = instanceResp.latestLedger;
+  let minLedger = instanceResp.latestLedger;
 
   if (executable.type === 'contractExecutableStellarAsset') {
     return {
@@ -198,6 +225,7 @@ export async function resolveContractExecutable(
       kind: 'stellar_asset',
       upgradeability: 'stellar_asset',
       latestLedger,
+      minLedger,
       stale: false,
       expectedWasmHash: expectedWasmHash?.toLowerCase(),
       warnings,
@@ -215,21 +243,30 @@ export async function resolveContractExecutable(
     upgradeability = 'upgradeable';
   } else if (executable.type === 'contractExecutableExternalRef') {
     const extRef = executable.externalRef;
+    // H7: CAP-85 requires an owner contract address (C...)
+    if (extRef.executableOwner.type !== 'scAddressTypeContract') {
+      throw new Error(
+        `CAP-85 ExternalRef executableOwner must be a contract address, got "${extRef.executableOwner.type}".`,
+      );
+    }
     const ownerStr = scAddressToStrKey(extRef.executableOwner);
-    const tag = extRef.tag.toString();
+    const displayTag = formatTagForDisplay(extRef.tag);
 
-    // Step 2: Query owner persistent SCV_EXECUTABLE_TAG(tag)
-    const tagKey = buildExecutableTagLedgerKey(extRef.executableOwner, tag);
+    // Step 2: Pass raw extRef.tag directly without lossy UTF-8 string conversion (H7)
+    const tagKey = buildExecutableTagLedgerKey(extRef.executableOwner, extRef.tag);
     const tagKeyB64 = tagKey.toXdr('base64');
     const tagResp = await client.getLedgerEntries([tagKey]);
     if (tagResp.latestLedger > latestLedger) {
       latestLedger = tagResp.latestLedger;
     }
+    if (tagResp.latestLedger > 0 && (minLedger === 0 || tagResp.latestLedger < minLedger)) {
+      minLedger = tagResp.latestLedger;
+    }
 
     const rawTag = tagResp.byKey.get(tagKeyB64);
     if (!rawTag) {
       throw new Error(
-        `CAP-85 ExternalRef target tag "${tag}" not found on beacon owner ${ownerStr}.`,
+        `CAP-85 ExternalRef target tag "${displayTag}" not found on beacon owner ${ownerStr}.`,
       );
     }
 
@@ -238,10 +275,22 @@ export async function resolveContractExecutable(
       throw new Error(`Unexpected ledger entry type "${tagEntry.type}" for CAP-85 executable tag.`);
     }
 
+    // Validate decoded tag entry identity matches owner + exact raw tag bytes
+    if (
+      scAddressToStrKey(tagEntry.contractData.contract) !== ownerStr ||
+      tagEntry.contractData.key.type !== 'scvExecutableTag' ||
+      bytesToHex(toUint8Array(tagEntry.contractData.key.executableTag.bytes)) !==
+        bytesToHex(toUint8Array(extRef.tag.bytes))
+    ) {
+      throw new Error(
+        `CAP-85 executable tag ledger entry identity mismatch for owner ${ownerStr}.`,
+      );
+    }
+
     const resolvedHash = extractWasmHashFromTagVal(tagEntry.contractData.val);
     if (!resolvedHash) {
       throw new Error(
-        `CAP-85 executable tag "${tag}" on ${ownerStr} did not contain a 32-byte Wasm hash.`,
+        `CAP-85 executable tag "${displayTag}" on ${ownerStr} did not contain a 32-byte scvBytes Wasm hash.`,
       );
     }
 
@@ -250,22 +299,24 @@ export async function resolveContractExecutable(
     upgradeability = 'cap85_fleet_upgradeable';
     beacon = {
       executableOwner: ownerStr,
-      tag,
+      tag: displayTag,
       resolvedWasmHash: effectiveWasmHash,
       metadataCode: 'CAP85_FLEET_UPGRADEABLE',
     };
     warnings.push({
       code: 'CAP85_FLEET_UPGRADEABLE',
       severity: 'INFO',
-      message: `Contract uses CAP-85 ExternalRef beacon ${ownerStr} (tag "${tag}"); fleet upgrades can change executable code without modifying this instance.`,
+      message: `Contract uses CAP-85 ExternalRef beacon ${ownerStr} (tag "${displayTag}"); fleet upgrades can change executable code without modifying this instance.`,
       details: {
         executableOwner: ownerStr,
-        tag,
+        tag: displayTag,
         resolvedWasmHash: effectiveWasmHash,
       },
     });
   } else {
-    throw new Error(`Unsupported ContractExecutable type: ${String((executable as { type?: string }).type)}`);
+    throw new Error(
+      `Unsupported ContractExecutable type: ${String((executable as { type?: string }).type)}`,
+    );
   }
 
   const normalizedExpected = expectedWasmHash?.toLowerCase();
@@ -290,6 +341,7 @@ export async function resolveContractExecutable(
     beacon,
     upgradeability,
     latestLedger,
+    minLedger,
     stale,
     expectedWasmHash: normalizedExpected,
     warnings,
@@ -306,7 +358,8 @@ export interface FetchContractCodeOptions {
 }
 
 /**
- * Fetches immutable `ContractCode` Wasm bytes by 64-hex hash, using an in-memory LRU cache.
+ * Fetches immutable `ContractCode` Wasm bytes by 64-hex hash, verifying BOTH
+ * ledger hash and SHA-256 content integrity before caching (M2).
  */
 export async function fetchContractCode(options: FetchContractCodeOptions): Promise<{
   wasmBytes: Uint8Array;
@@ -327,7 +380,11 @@ export async function fetchContractCode(options: FetchContractCodeOptions): Prom
 
   const cached = cache.get(normalizedHash);
   if (cached) {
-    return { wasmBytes: cached, fromCache: true };
+    // Re-verify cached bytes integrity; evict if somehow corrupted
+    if (bytesToHex(sha256(cached)).toLowerCase() === normalizedHash) {
+      return { wasmBytes: cached, fromCache: true };
+    }
+    cache.delete(normalizedHash);
   }
 
   const client =
@@ -345,10 +402,26 @@ export async function fetchContractCode(options: FetchContractCodeOptions): Prom
     throw new Error(`Unexpected ledger entry type "${data.type}" for ContractCode.`);
   }
 
-  const wasmBytes = toUint8Array(data.contractCode.code);
+  // M2: Verify returned ledger hash matches requested hash
+  const entryHash = bytesToHex(toUint8Array(data.contractCode.hash.toBytes())).toLowerCase();
+  if (entryHash !== normalizedHash) {
+    throw new Error(
+      `ContractCode ledger hash mismatch: expected ${normalizedHash}, got ${entryHash}.`,
+    );
+  }
+
+  const wasmBytes = new Uint8Array(toUint8Array(data.contractCode.code));
+  // M2: Verify SHA-256 content hash before caching
+  const actualHash = bytesToHex(sha256(wasmBytes)).toLowerCase();
+  if (actualHash !== normalizedHash) {
+    throw new Error(
+      `ContractCode SHA-256 content mismatch: expected ${normalizedHash}, got ${actualHash}.`,
+    );
+  }
+
   cache.set(normalizedHash, wasmBytes);
   return {
-    wasmBytes,
+    wasmBytes: new Uint8Array(wasmBytes),
     fromCache: false,
     latestLedger: resp.latestLedger,
   };

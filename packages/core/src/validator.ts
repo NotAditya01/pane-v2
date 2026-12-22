@@ -1,6 +1,4 @@
-import Ajv2020Module from 'ajv/dist/2020.js';
 import { xdr } from '@stellar/stellar-sdk';
-import schema from './schema.json' with { type: 'json' };
 import { isPrintableAscii, sha256Utf8Hex } from './format.js';
 import type {
   DescriptorDocument,
@@ -14,15 +12,391 @@ import type {
   ValidationResult,
 } from './types.js';
 
-// Handle ESM / CJS interop cleanly for ajv/dist/2020
-const Ajv2020 = (
-  typeof Ajv2020Module === 'function'
-    ? Ajv2020Module
-    : (Ajv2020Module as unknown as { default: typeof Ajv2020Module }).default
-) as typeof Ajv2020Module;
+// --- Layer 2: Pure-TS CSP-safe Appendix A (draft 2020-12) Schema Validator ---
+// Zero runtime code generation (no `new Function` / `eval`), safe under strict CSP.
 
-const ajv = new Ajv2020({ allErrors: true, strict: false });
-const validateSchemaFn = ajv.compile(schema);
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const FN_NAME_RE = /^[A-Za-z0-9_]*$/;
+const ENUM_KEY_RE = /^(0|-?[1-9][0-9]*)$/;
+const ALLOWED_FORMATS = new Set<string>([
+  'amount',
+  'timestamp',
+  'duration',
+  'percent',
+  'bool',
+  'enum',
+]);
+const ALLOWED_FUNCTION_KEYS = new Set(['intent', 'auth', 'fields']);
+const ALLOWED_FIELD_KEYS = new Set([
+  'path',
+  'label',
+  'format',
+  'token',
+  'decimals',
+  'true',
+  'false',
+  'values',
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function validateSchemaPath(val: unknown, loc: string, issues: ValidationIssue[]): void {
+  if (!Array.isArray(val) || val.length < 1) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must be a non-empty path array`,
+      path: loc,
+    });
+    return;
+  }
+  const first = val[0];
+  if (typeof first !== 'string' || first.length > 30) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc}/0 must be a string with maxLength 30`,
+      path: `${loc}/0`,
+    });
+  }
+  for (let i = 1; i < val.length; i++) {
+    const seg = val[i];
+    const segLoc = `${loc}/${i}`;
+    if (typeof seg === 'string') {
+      if (seg.length > 30) {
+        issues.push({
+          layer: 2,
+          code: 'SCHEMA_VALIDATION_ERROR',
+          message: `${segLoc} string segment exceeds maxLength 30`,
+          path: segLoc,
+        });
+      }
+    } else if (typeof seg === 'number') {
+      if (!Number.isInteger(seg) || seg < -2147483648 || seg > 2147483647) {
+        issues.push({
+          layer: 2,
+          code: 'SCHEMA_VALIDATION_ERROR',
+          message: `${segLoc} integer segment must be a 32-bit signed integer`,
+          path: segLoc,
+        });
+      }
+    } else {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${segLoc} must be a string or 32-bit signed integer`,
+        path: segLoc,
+      });
+    }
+  }
+}
+
+function validateSchemaToken(val: unknown, loc: string, issues: ValidationIssue[]): void {
+  if (!isPlainObject(val)) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must be an object`,
+      path: loc,
+    });
+    return;
+  }
+  const keys = Object.keys(val);
+  if (keys.length === 1 && keys[0] === 'self') {
+    if (val.self !== true) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc}/self must be true`,
+        path: `${loc}/self`,
+      });
+    }
+    return;
+  }
+  if (keys.length === 1 && keys[0] === 'path') {
+    validateSchemaPath(val.path, `${loc}/path`, issues);
+    return;
+  }
+  issues.push({
+    layer: 2,
+    code: 'SCHEMA_VALIDATION_ERROR',
+    message: `${loc} must be either { "self": true } or { "path": [...] }`,
+    path: loc,
+  });
+}
+
+function validateSchemaField(val: unknown, loc: string, issues: ValidationIssue[]): void {
+  if (!isPlainObject(val)) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must be an object`,
+      path: loc,
+    });
+    return;
+  }
+  for (const k of Object.keys(val)) {
+    if (!ALLOWED_FIELD_KEYS.has(k)) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc} must NOT have additional property "${k}"`,
+        path: loc,
+      });
+    }
+  }
+  if (!('path' in val)) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must have required property "path"`,
+      path: loc,
+    });
+  } else {
+    validateSchemaPath(val.path, `${loc}/path`, issues);
+  }
+  if (typeof val.label !== 'string' || val.label.length < 1 || !isPrintableAscii(val.label)) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc}/label must be a non-empty printable ASCII string`,
+      path: `${loc}/label`,
+    });
+  }
+
+  const fmt = val.format;
+  if (fmt !== undefined && (typeof fmt !== 'string' || !ALLOWED_FORMATS.has(fmt))) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc}/format must be one of amount, timestamp, duration, percent, bool, enum`,
+      path: `${loc}/format`,
+    });
+  }
+
+  // Conditional format requirements
+  if (fmt === 'amount') {
+    if (!('token' in val)) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc} must have required property "token" when format is "amount"`,
+        path: loc,
+      });
+    } else {
+      validateSchemaToken(val.token, `${loc}/token`, issues);
+    }
+  } else if ('token' in val) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must NOT have property "token" unless format is "amount"`,
+      path: loc,
+    });
+  }
+
+  if (fmt === 'percent') {
+    if (
+      typeof val.decimals !== 'number' ||
+      !Number.isInteger(val.decimals) ||
+      val.decimals < 0 ||
+      val.decimals > 38
+    ) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc}/decimals must be an integer between 0 and 38 when format is "percent"`,
+        path: `${loc}/decimals`,
+      });
+    }
+  } else if ('decimals' in val) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must NOT have property "decimals" unless format is "percent"`,
+      path: loc,
+    });
+  }
+
+  if (fmt === 'bool') {
+    if (typeof val.true !== 'string' || !isPrintableAscii(val.true)) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc}/true must be a printable ASCII string when format is "bool"`,
+        path: `${loc}/true`,
+      });
+    }
+    if (typeof val.false !== 'string' || !isPrintableAscii(val.false)) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc}/false must be a printable ASCII string when format is "bool"`,
+        path: `${loc}/false`,
+      });
+    }
+  } else if ('true' in val || 'false' in val) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must NOT have "true"/"false" unless format is "bool"`,
+      path: loc,
+    });
+  }
+
+  if (fmt === 'enum') {
+    if (!isPlainObject(val.values) || Object.keys(val.values).length < 1) {
+      issues.push({
+        layer: 2,
+        code: 'SCHEMA_VALIDATION_ERROR',
+        message: `${loc}/values must be a non-empty object when format is "enum"`,
+        path: `${loc}/values`,
+      });
+    } else {
+      for (const [ek, ev] of Object.entries(val.values)) {
+        if (!ENUM_KEY_RE.test(ek)) {
+          issues.push({
+            layer: 2,
+            code: 'SCHEMA_VALIDATION_ERROR',
+            message: `${loc}/values property "${ek}" must be a canonical integer string`,
+            path: `${loc}/values/${ek}`,
+          });
+        }
+        if (typeof ev !== 'string' || ev.length < 1 || !isPrintableAscii(ev)) {
+          issues.push({
+            layer: 2,
+            code: 'SCHEMA_VALIDATION_ERROR',
+            message: `${loc}/values/${ek} must be a non-empty printable ASCII string`,
+            path: `${loc}/values/${ek}`,
+          });
+        }
+      }
+    }
+  } else if ('values' in val) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: `${loc} must NOT have property "values" unless format is "enum"`,
+      path: loc,
+    });
+  }
+}
+
+function validateSchemaDocument(value: unknown): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  if (!isPlainObject(value)) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: '/ must be an object',
+      path: '/',
+    });
+    return issues;
+  }
+
+  if (value.version !== 1) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: '/version must be equal to constant 1',
+      path: '/version',
+    });
+  }
+
+  if (!Array.isArray(value.wasm_hashes) || value.wasm_hashes.length < 1) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: '/wasm_hashes must be a non-empty array of 64-char lowercase hex strings',
+      path: '/wasm_hashes',
+    });
+  } else {
+    for (let i = 0; i < value.wasm_hashes.length; i++) {
+      const h = value.wasm_hashes[i];
+      if (typeof h !== 'string' || !HEX64_RE.test(h)) {
+        issues.push({
+          layer: 2,
+          code: 'SCHEMA_VALIDATION_ERROR',
+          message: `/wasm_hashes/${i} must match ^[0-9a-f]{64}$`,
+          path: `/wasm_hashes/${i}`,
+        });
+      }
+    }
+  }
+
+  if (!isPlainObject(value.functions)) {
+    issues.push({
+      layer: 2,
+      code: 'SCHEMA_VALIDATION_ERROR',
+      message: '/functions must be an object',
+      path: '/functions',
+    });
+  } else {
+    for (const [fnName, fnVal] of Object.entries(value.functions)) {
+      const fnLoc = `/functions/${fnName}`;
+      if (!FN_NAME_RE.test(fnName) || fnName.length > 32) {
+        issues.push({
+          layer: 2,
+          code: 'SCHEMA_VALIDATION_ERROR',
+          message: `${fnLoc} function name must match ^[A-Za-z0-9_]*$ and maxLength 32`,
+          path: fnLoc,
+        });
+      }
+      if (!isPlainObject(fnVal)) {
+        issues.push({
+          layer: 2,
+          code: 'SCHEMA_VALIDATION_ERROR',
+          message: `${fnLoc} must be an object`,
+          path: fnLoc,
+        });
+        continue;
+      }
+      for (const k of Object.keys(fnVal)) {
+        if (!ALLOWED_FUNCTION_KEYS.has(k)) {
+          issues.push({
+            layer: 2,
+            code: 'SCHEMA_VALIDATION_ERROR',
+            message: `${fnLoc} must NOT have additional property "${k}"`,
+            path: fnLoc,
+          });
+        }
+      }
+      if (
+        typeof fnVal.intent !== 'string' ||
+        fnVal.intent.length < 1 ||
+        !isPrintableAscii(fnVal.intent)
+      ) {
+        issues.push({
+          layer: 2,
+          code: 'SCHEMA_VALIDATION_ERROR',
+          message: `${fnLoc}/intent must be a non-empty printable ASCII string`,
+          path: `${fnLoc}/intent`,
+        });
+      }
+      if (fnVal.auth !== undefined) {
+        validateSchemaPath(fnVal.auth, `${fnLoc}/auth`, issues);
+      }
+      if (fnVal.fields !== undefined) {
+        if (!Array.isArray(fnVal.fields)) {
+          issues.push({
+            layer: 2,
+            code: 'SCHEMA_VALIDATION_ERROR',
+            message: `${fnLoc}/fields must be an array`,
+            path: `${fnLoc}/fields`,
+          });
+        } else {
+          for (let i = 0; i < fnVal.fields.length; i++) {
+            validateSchemaField(fnVal.fields[i], `${fnLoc}/fields/${i}`, issues);
+          }
+        }
+      }
+    }
+  }
+
+  return issues;
+}
 
 // --- Layer 1: Strict Duplicate-Key JSON Parser + Canonical Printable ASCII Check ---
 
@@ -696,17 +1070,10 @@ export function validateDescriptor(
 
   const descriptorSha256 = sha256Utf8Hex(rawJson);
 
-  // Layer 2: Appendix A draft 2020-12 schema
-  const schemaOk = validateSchemaFn(parsed.value);
-  if (!schemaOk) {
-    for (const err of validateSchemaFn.errors ?? []) {
-      issues.push({
-        layer: 2,
-        code: 'SCHEMA_VALIDATION_ERROR',
-        message: `${err.instancePath || '/'} ${err.message ?? 'schema error'}`.trim(),
-        path: err.instancePath || '/',
-      });
-    }
+  // Layer 2: Pure-TS CSP-safe Appendix A draft 2020-12 schema check
+  const schemaIssues = validateSchemaDocument(parsed.value);
+  if (schemaIssues.length > 0) {
+    issues.push(...schemaIssues);
     return {
       valid: false,
       descriptorSha256,
