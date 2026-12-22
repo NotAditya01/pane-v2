@@ -327,7 +327,7 @@ async function renderInvocationWithDescriptor(params: {
         fields: [],
         omittedParameterCount: 0,
         rawArgs: labeledRawArgs,
-        fallbackReason: `SCVal type mismatch on field "${field.label}" (expected ${extracted.specType.kind}, got ${extracted.value.switch().name}).`,
+        fallbackReason: `SCVal type mismatch on field "${field.label}" (expected ${extracted.specType.kind}, got ${extracted.value.type}).`,
       };
     }
 
@@ -389,7 +389,8 @@ async function renderInvocationWithDescriptor(params: {
         );
         if (
           tokenExtract.status !== 'ok' ||
-          !checkScValMatchesType(tokenExtract.value, tokenExtract.specType, 'token')
+          !checkScValMatchesType(tokenExtract.value, tokenExtract.specType, 'token') ||
+          tokenExtract.value.type !== 'scvAddress'
         ) {
           return {
             mode: 'raw_fallback',
@@ -402,7 +403,7 @@ async function renderInvocationWithDescriptor(params: {
             fallbackReason: `Invalid token.path for field "${field.label}" (§4.4).`,
           };
         }
-        tokenContractId = scAddressToStrKey(tokenExtract.value.address());
+        tokenContractId = scAddressToStrKey(tokenExtract.value.address);
       }
 
       if (isSacBuiltIn && tokenContractId === contractId && sacTokenMeta) {
@@ -530,7 +531,7 @@ async function renderInvocationWithDescriptor(params: {
       }
       formattedValue = formatDuration(durVal);
     } else if (field.format === 'bool') {
-      if (extracted.value.switch() !== xdr.ScValType.scvBool()) {
+      if (extracted.value.type !== 'scvBool') {
         return {
           mode: 'raw_fallback',
           isSacBuiltIn,
@@ -543,7 +544,7 @@ async function renderInvocationWithDescriptor(params: {
         };
       }
       formattedValue = formatBool(
-        extracted.value.b(),
+        extracted.value.b,
         field.true ?? 'True',
         field.false ?? 'False',
       );
@@ -728,7 +729,8 @@ async function describeAuthNode(
         );
         if (
           authExtract.status !== 'ok' ||
-          !checkScValMatchesType(authExtract.value, authExtract.specType, 'auth')
+          !checkScValMatchesType(authExtract.value, authExtract.specType, 'auth') ||
+          authExtract.value.type !== 'scvAddress'
         ) {
           riskFlags.push(
             authMismatchFreighter2196Flag({
@@ -749,7 +751,7 @@ async function describeAuthNode(
             fallbackReason: 'Auth path type mismatch in auth node.',
           };
         } else {
-          const authArgAddr = scAddressToAuthorizerBase(authExtract.value.address());
+          const authArgAddr = scAddressToAuthorizerBase(authExtract.value.address);
           if (authArgAddr !== entryAuthorizer) {
             riskFlags.push(
               authMismatchFreighter2196Flag({

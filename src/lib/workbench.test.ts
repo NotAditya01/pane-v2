@@ -110,10 +110,14 @@ it('decodes Soroban attestation ScVals and passes skipCache through live config'
     contractId: DEFAULT_TESTNET_PANE_REGISTRY_ID,
     networkPassphrase: Networks.TESTNET,
     simulate: async (tx) => {
-      const op0 = tx.toEnvelope().v1().tx().operations()[0];
-      const fnName = op0
-        ? op0.body().invokeHostFunctionOp().hostFunction().invokeContract().functionName().toString('utf8')
-        : '';
+      const env = tx.toEnvelope();
+      const op0 = env.type === 'envelopeTypeTx' ? env.v1.tx.operations[0] : undefined;
+      const fnName =
+        op0 &&
+        op0.body.type === 'invokeHostFunction' &&
+        op0.body.invokeHostFunctionOp.hostFunction.type === 'hostFunctionTypeInvokeContract'
+          ? op0.body.invokeHostFunctionOp.hostFunction.invokeContract.functionName.toString()
+          : '';
       return fnName === 'get' ? mapVal : xdr.ScVal.scvBool(true);
     },
   });

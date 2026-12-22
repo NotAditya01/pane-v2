@@ -295,72 +295,70 @@ function parseJsonStrict(raw: string): JsonParseResult {
 // --- SEP-48 XDR Spec Parser ---
 
 function mapScSpecTypeDef(typeDef: xdr.ScSpecTypeDef): Sep48Type {
-  const sw = typeDef.switch();
-  const T = xdr.ScSpecType;
-  switch (sw) {
-    case T.scSpecTypeVal():
+  switch (typeDef.type) {
+    case 'scSpecTypeVal':
       return { kind: 'val' };
-    case T.scSpecTypeBool():
+    case 'scSpecTypeBool':
       return { kind: 'bool' };
-    case T.scSpecTypeVoid():
+    case 'scSpecTypeVoid':
       return { kind: 'void' };
-    case T.scSpecTypeError():
+    case 'scSpecTypeError':
       return { kind: 'error' };
-    case T.scSpecTypeU32():
+    case 'scSpecTypeU32':
       return { kind: 'u32' };
-    case T.scSpecTypeI32():
+    case 'scSpecTypeI32':
       return { kind: 'i32' };
-    case T.scSpecTypeU64():
+    case 'scSpecTypeU64':
       return { kind: 'u64' };
-    case T.scSpecTypeI64():
+    case 'scSpecTypeI64':
       return { kind: 'i64' };
-    case T.scSpecTypeTimepoint():
+    case 'scSpecTypeTimepoint':
       return { kind: 'timepoint' };
-    case T.scSpecTypeDuration():
+    case 'scSpecTypeDuration':
       return { kind: 'duration' };
-    case T.scSpecTypeU128():
+    case 'scSpecTypeU128':
       return { kind: 'u128' };
-    case T.scSpecTypeI128():
+    case 'scSpecTypeI128':
       return { kind: 'i128' };
-    case T.scSpecTypeU256():
+    case 'scSpecTypeU256':
       return { kind: 'u256' };
-    case T.scSpecTypeI256():
+    case 'scSpecTypeI256':
       return { kind: 'i256' };
-    case T.scSpecTypeBytes():
+    case 'scSpecTypeBytes':
       return { kind: 'bytes' };
-    case T.scSpecTypeBytesN():
-      return { kind: 'bytes_n', n: typeDef.bytesN().n() };
-    case T.scSpecTypeString():
+    case 'scSpecTypeBytesN':
+      return { kind: 'bytes_n', n: typeDef.bytesN.n };
+    case 'scSpecTypeString':
       return { kind: 'string' };
-    case T.scSpecTypeSymbol():
+    case 'scSpecTypeSymbol':
       return { kind: 'symbol' };
-    case T.scSpecTypeAddress():
+    case 'scSpecTypeAddress':
       return { kind: 'address' };
-    case T.scSpecTypeMuxedAddress():
+    case 'scSpecTypeMuxedAddress':
       return { kind: 'muxed_address' };
-    case T.scSpecTypeOption():
-      return { kind: 'option', valueType: mapScSpecTypeDef(typeDef.option().valueType()) };
-    case T.scSpecTypeResult():
+    case 'scSpecTypeOption':
+      return { kind: 'option', valueType: mapScSpecTypeDef(typeDef.option.valueType) };
+    case 'scSpecTypeResult':
       return {
         kind: 'result',
-        okType: mapScSpecTypeDef(typeDef.result().okType()),
-        errorType: mapScSpecTypeDef(typeDef.result().errorType()),
+        okType: mapScSpecTypeDef(typeDef.result.okType),
+        errorType: mapScSpecTypeDef(typeDef.result.errorType),
       };
-    case T.scSpecTypeVec():
-      return { kind: 'vec', elementType: mapScSpecTypeDef(typeDef.vec().elementType()) };
-    case T.scSpecTypeMap():
+    case 'scSpecTypeVec':
+      return { kind: 'vec', elementType: mapScSpecTypeDef(typeDef.vec.elementType) };
+    case 'scSpecTypeMap':
       return {
         kind: 'map',
-        keyType: mapScSpecTypeDef(typeDef.map().keyType()),
-        valueType: mapScSpecTypeDef(typeDef.map().valueType()),
+        keyType: mapScSpecTypeDef(typeDef.map.keyType),
+        valueType: mapScSpecTypeDef(typeDef.map.valueType),
       };
-    case T.scSpecTypeTuple():
+    case 'scSpecTypeTuple':
       return {
         kind: 'tuple',
-        valueTypes: typeDef.tuple().valueTypes().map(mapScSpecTypeDef),
+        valueTypes: typeDef.tuple.valueTypes.map(mapScSpecTypeDef),
       };
-    case T.scSpecTypeUdt():
-      return { kind: 'udt', name: typeDef.udt().name().toString('utf8') };
+    case 'scSpecTypeUdt':
+      return { kind: 'udt', name: typeDef.udt.name.toString() };
     default:
       return { kind: 'val' };
   }
@@ -374,24 +372,23 @@ export function parseSep48Entries(entries: xdr.ScSpecEntry[]): Sep48Spec {
   const structs: Record<string, Sep48StructSpec> = {};
 
   for (const entry of entries) {
-    const kind = entry.switch();
-    if (kind === xdr.ScSpecEntryKind.scSpecEntryFunctionV0()) {
-      const fn = entry.functionV0();
+    if (entry.type === 'scSpecEntryFunctionV0') {
+      const fn = entry.functionV0;
       functions.push({
-        name: fn.name().toString('utf8'),
-        inputs: fn.inputs().map((inp) => ({
-          name: inp.name().toString('utf8'),
-          type: mapScSpecTypeDef(inp.type()),
+        name: fn.name.toString(),
+        inputs: fn.inputs.map((inp) => ({
+          name: inp.name.toString(),
+          type: mapScSpecTypeDef(inp.type),
         })),
       });
-    } else if (kind === xdr.ScSpecEntryKind.scSpecEntryUdtStructV0()) {
-      const st = entry.udtStructV0();
-      const name = st.name().toString('utf8');
+    } else if (entry.type === 'scSpecEntryUdtStructV0') {
+      const st = entry.udtStructV0;
+      const name = st.name.toString();
       structs[name] = {
         name,
-        fields: st.fields().map((f) => ({
-          name: f.name().toString('utf8'),
-          type: mapScSpecTypeDef(f.type()),
+        fields: st.fields.map((f) => ({
+          name: f.name.toString(),
+          type: mapScSpecTypeDef(f.type),
         })),
       };
     }

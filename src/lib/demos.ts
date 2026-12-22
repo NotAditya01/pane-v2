@@ -2,8 +2,8 @@ import {
   Account,
   Address,
   Asset,
-  Contract,
   Networks,
+  Operation,
   StrKey,
   TransactionBuilder,
   nativeToScVal,
@@ -37,10 +37,15 @@ const args = [
 ];
 
 function fixture(sequence: number, id: string, fn: string, values: xdr.ScVal[], auth = values) {
-  const op = new Contract(id).call(fn, ...values);
-  op.body()
-    .invokeHostFunctionOp()
-    .auth([
+  const op = Operation.invokeHostFunction({
+    func: xdr.HostFunction.hostFunctionTypeInvokeContract(
+      new xdr.InvokeContractArgs({
+        contractAddress: Address.fromString(id).toScAddress(),
+        functionName: fn,
+        args: values,
+      }),
+    ),
+    auth: [
       new xdr.SorobanAuthorizationEntry({
         credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
         rootInvocation: new xdr.SorobanAuthorizedInvocation({
@@ -54,7 +59,8 @@ function fixture(sequence: number, id: string, fn: string, values: xdr.ScVal[], 
           subInvocations: [],
         }),
       }),
-    ]);
+    ],
+  });
   return new TransactionBuilder(new Account(user, String(sequence)), {
     fee: '1000',
     networkPassphrase: Networks.TESTNET,

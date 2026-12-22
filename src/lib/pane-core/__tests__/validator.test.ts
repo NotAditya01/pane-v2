@@ -1,8 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { validateDescriptor } from '../validator.js';
-import type { Sep48Spec } from '../types.js';
+import { validateDescriptor, type Sep48Spec } from '../index.js';
 
 const VALID_HASH =
   '131db85e62b0f7e3683bf4b5a6ae22b801d9acb2effd5cf3d78e9921b77b7c94';

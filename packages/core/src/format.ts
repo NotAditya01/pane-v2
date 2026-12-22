@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from './bytes.js';
 import type { TokenMetadata } from './types.js';
 
 export const MAX_DECIMALS = 38;
@@ -11,7 +12,7 @@ const PRINTABLE_ASCII_RE = /^[\x20-\x7E]*$/;
  * §4.3: SHA-256 of the exact UTF-8 bytes of the descriptor document as published.
  */
 export function sha256Utf8Hex(input: string): string {
-  return createHash('sha256').update(Buffer.from(input, 'utf8')).digest('hex');
+  return bytesToHex(sha256(utf8ToBytes(input)));
 }
 
 /**

@@ -104,9 +104,13 @@ export async function POST(req: Request) {
     });
     // SDK ScVal objects can contain bigint. Keep their lossless wire encoding.
     return new Response(
-      JSON.stringify({ ...result, demo: demo >= 0 ? demo : null }, (key, value) =>
-        key === 'scVal' ? value.toXDR('base64') : value,
-      ),
+      JSON.stringify({ ...result, demo: demo >= 0 ? demo : null }, function (key, value) {
+        if (key === 'scVal') {
+          const orig = (this as Record<string, { toXdr?: (fmt: 'base64') => string }>)[key];
+          return typeof orig?.toXdr === 'function' ? orig.toXdr('base64') : value;
+        }
+        return value;
+      }),
       { headers: { 'Content-Type': 'application/json' } },
     );
   } catch {

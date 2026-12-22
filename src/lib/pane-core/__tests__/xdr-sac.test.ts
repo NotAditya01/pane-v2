@@ -11,8 +11,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { describe as describeSuite, expect, it } from 'vitest';
-import { describe as paneDescribe } from '../describe.js';
-import { decodeXdr } from '../xdr.js';
+import { describe as paneDescribe, decodeXdr } from '../index.js';
 
 const INNER_SOURCE = Keypair.random().publicKey();
 const FEE_SOURCE = Keypair.random().publicKey();
@@ -96,7 +95,7 @@ describeSuite('XDR decoding (Tx v0, Tx v1, FeeBump, SEP-43 HashIDPreimage)', () 
       timeBounds: null,
       memo: xdr.Memo.memoNone(),
       operations: [invokeOp],
-      ext: new xdr.TransactionV0Ext(0),
+      ext: xdr.TransactionV0Ext.v0(),
     });
     const env = xdr.TransactionEnvelope.envelopeTypeTxV0(
       new xdr.TransactionV0Envelope({ tx: txV0, signatures: [] }),

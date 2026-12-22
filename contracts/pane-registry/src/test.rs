@@ -220,3 +220,193 @@ fn register_and_revoke_require_curator_auth() {
         )]
     );
 }
+
+#[test]
+fn rotate_key_requires_dual_auth_and_stores_forward_pointer() {
+    let (env, client) = setup();
+    let old_key = Address::generate(&env);
+    let new_key = Address::generate(&env);
+
+    assert_eq!(client.get_rotated_to(&old_key), None);
+
+    client.rotate_key(&old_key, &new_key);
+
+    let expected_inv = AuthorizedInvocation {
+        function: AuthorizedFunction::Contract((
+            client.address.clone(),
+            Symbol::new(&env, "rotate_key"),
+            (old_key.clone(), new_key.clone()).into_val(&env),
+        )),
+        sub_invocations: std::vec![],
+    };
+    assert_eq!(
+        env.auths(),
+        std::vec![
+            (old_key.clone(), expected_inv.clone()),
+            (new_key.clone(), expected_inv),
+        ]
+    );
+
+    assert_eq!(client.get_rotated_to(&old_key), Some(new_key.clone()));
+    assert_eq!(client.get_rotated_to(&new_key), None);
+}
+
+#[test]
+fn rotate_key_rejects_self_rotation_re_rotation_and_cycles() {
+    let (env, client) = setup();
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let c = Address::generate(&env);
+
+    // Self-rotation rejected
+    assert_eq!(
+        client.try_rotate_key(&a, &a),
+        Err(Ok(RegistryError::SelfRotation))
+    );
+
+    // Valid rotation A -> B
+    client.rotate_key(&a, &b);
+
+    // Re-rotating A rejected
+    assert_eq!(
+        client.try_rotate_key(&a, &c),
+        Err(Ok(RegistryError::AlreadyRotated))
+    );
+
+    // Direct 2-hop cycle B -> A rejected
+    assert_eq!(
+        client.try_rotate_key(&b, &a),
+        Err(Ok(RegistryError::RotationCycle))
+    );
+
+    // Valid rotation B -> C, then 3-hop cycle C -> A rejected
+    client.rotate_key(&b, &c);
+    assert_eq!(
+        client.try_rotate_key(&c, &a),
+        Err(Ok(RegistryError::RotationCycle))
+    );
+}
+
+#[test]
+fn rotate_key_enforces_max_rotation_depth() {
+    let (env, client) = setup();
+    let mut keys = std::vec::Vec::new();
+    for _ in 0..10 {
+        keys.push(Address::generate(&env));
+    }
+
+    // Build an 8-hop chain: keys[1] -> keys[2] -> ... -> keys[9]
+    for i in 1..9 {
+        client.rotate_key(&keys[i], &keys[i + 1]);
+    }
+
+    // Prepending keys[0] -> keys[1] would create a 9-hop chain (> 8)
+    assert_eq!(
+        client.try_rotate_key(&keys[0], &keys[1]),
+        Err(Ok(RegistryError::MaxRotationDepth))
+    );
+}
+
+#[test]
+fn revoke_rotated_walks_chain_and_enforces_active_terminal_curator() {
+    let (env, client) = setup();
+    env.ledger().set_sequence_number(10);
+
+    let k0 = Address::generate(&env);
+    let k1 = Address::generate(&env);
+    let k2 = Address::generate(&env);
+    let outsider = Address::generate(&env);
+    let wasm_hash = bytes32(&env, 0x12);
+    let desc_hash = bytes32(&env, 0x34);
+    let uri = String::from_str(&env, "https://pane.dev/descriptors/rotated.json");
+
+    client.register(&k0, &wasm_hash, &desc_hash, &uri);
+    client.rotate_key(&k0, &k1);
+    client.rotate_key(&k1, &k2);
+
+    // Original key k0, intermediate key k1, and outsider cannot revoke_rotated
+    assert_eq!(
+        client.try_revoke_rotated(&k0, &k0, &wasm_hash),
+        Err(Ok(RegistryError::NotActiveCurator))
+    );
+    assert_eq!(
+        client.try_revoke_rotated(&k0, &k1, &wasm_hash),
+        Err(Ok(RegistryError::NotActiveCurator))
+    );
+    assert_eq!(
+        client.try_revoke_rotated(&k0, &outsider, &wasm_hash),
+        Err(Ok(RegistryError::NotActiveCurator))
+    );
+
+    // Terminal active key k2 succeeds and requires k2 auth
+    env.ledger().set_sequence_number(42);
+    client.revoke_rotated(&k0, &k2, &wasm_hash);
+
+    assert_eq!(
+        env.auths(),
+        std::vec![(
+            k2.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    client.address.clone(),
+                    Symbol::new(&env, "revoke_rotated"),
+                    (k0.clone(), k2.clone(), wasm_hash.clone()).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            },
+        )]
+    );
+
+    let att = client.get(&wasm_hash, &k0).expect("attestation preserved");
+    assert!(att.revoked);
+    assert_eq!(att.ledger, 42);
+    assert!(client.is_hash_revoked(&k0, &desc_hash));
+
+    // Second revoke_rotated returns AlreadyRevoked
+    assert_eq!(
+        client.try_revoke_rotated(&k0, &k2, &wasm_hash),
+        Err(Ok(RegistryError::AlreadyRevoked))
+    );
+
+    // Missing attestation returns NotFound
+    let other_wasm = bytes32(&env, 0x99);
+    assert_eq!(
+        client.try_revoke_rotated(&k0, &k2, &other_wasm),
+        Err(Ok(RegistryError::NotFound))
+    );
+}
+
+#[test]
+fn permissionless_bump_ttl_and_bump_revoked_ttl() {
+    let (env, client) = setup();
+    let curator = Address::generate(&env);
+    let wasm_hash = bytes32(&env, 0x56);
+    let desc_hash = bytes32(&env, 0x78);
+    let uri = String::from_str(&env, "https://pane.dev/descriptors/ttl.json");
+
+    // Missing entries return NotFound
+    assert_eq!(
+        client.try_bump_ttl(&wasm_hash, &curator),
+        Err(Ok(RegistryError::NotFound))
+    );
+    assert_eq!(
+        client.try_bump_revoked_ttl(&curator, &desc_hash),
+        Err(Ok(RegistryError::NotFound))
+    );
+
+    // Register attestation -> bump_ttl succeeds with zero auth required
+    client.register(&curator, &wasm_hash, &desc_hash, &uri);
+    client.bump_ttl(&wasm_hash, &curator);
+    assert!(env.auths().is_empty());
+
+    // RevokedHash still missing until revoked
+    assert_eq!(
+        client.try_bump_revoked_ttl(&curator, &desc_hash),
+        Err(Ok(RegistryError::NotFound))
+    );
+
+    // Revoke -> bump_revoked_ttl succeeds with zero auth required
+    client.revoke(&curator, &wasm_hash);
+    client.bump_revoked_ttl(&curator, &desc_hash);
+    assert!(env.auths().is_empty());
+}

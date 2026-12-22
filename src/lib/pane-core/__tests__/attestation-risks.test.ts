@@ -11,11 +11,16 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { describe as describeSuite, expect, it } from 'vitest';
-import { AttestationCache, verifyAttestation } from '../attestation.js';
-import { describe as paneDescribe } from '../describe.js';
-import { sha256Utf8Hex } from '../format.js';
-import { resolveTokenMetadata } from '../sac.js';
-import type { AttestationProvider, OnChainAttestation, Sep48Spec } from '../types.js';
+import {
+  AttestationCache,
+  verifyAttestation,
+  describe as paneDescribe,
+  sha256Utf8Hex,
+  resolveTokenMetadata,
+  type AttestationProvider,
+  type OnChainAttestation,
+  type Sep48Spec,
+} from '../index.js';
 
 const USER = Keypair.random().publicKey();
 const SPENDER = Keypair.random().publicKey();

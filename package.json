@@ -3,18 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run build -w @pane/core && next build",
     "start": "next start"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
-    "@stellar/stellar-sdk": "^14.0.0",
+    "@pane/core": "*",
+    "@stellar/stellar-sdk": "^17.5.0",
     "ajv": "^8.17.1",
     "lucide-react": "^1.94.0",
     "motion": "^15.0.3",

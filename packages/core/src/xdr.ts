@@ -5,6 +5,7 @@ import {
   scValToBigInt,
   xdr,
 } from '@stellar/stellar-sdk';
+import { bytesToHex } from './bytes.js';
 import type {
   CredentialsKind,
   DecodedAuthEntry,
@@ -23,14 +24,14 @@ import { isTupleStruct } from './validator.js';
  * Converts a MuxedAccount to its underlying G-address (per §5.2: a muxed account counts as its underlying account).
  */
 export function muxedAccountToBaseAddress(muxed: xdr.MuxedAccount): string {
-  if (muxed.switch() === xdr.CryptoKeyType.keyTypeMuxedEd25519()) {
-    return StrKey.encodeEd25519PublicKey(Buffer.from(muxed.med25519().ed25519()));
+  if (muxed.type === 'keyTypeMuxedEd25519') {
+    return StrKey.encodeEd25519PublicKey(muxed.med25519.ed25519.toBytes());
   }
-  return StrKey.encodeEd25519PublicKey(Buffer.from(muxed.ed25519()));
+  return StrKey.encodeEd25519PublicKey(muxed.ed25519.toBytes());
 }
 
 /**
- * Converts an xdr.ScAddress to a SEP-23 strkey (G..., C..., M..., etc.).
+ * Converts an xdr.ScAddress to a SEP-23 strkey (G..., C..., M..., W..., etc.).
  */
 export function scAddressToStrKey(scAddr: xdr.ScAddress): string {
   return Address.fromScAddress(scAddr).toString();
@@ -51,86 +52,82 @@ export function scAddressToAuthorizerBase(scAddr: xdr.ScAddress): string {
  * Converts any xdr.ScVal to a human-readable raw string (§3.0) without JS Number precision loss.
  */
 export function formatScValRaw(val: xdr.ScVal): string {
-  const sw = val.switch();
-  const T = xdr.ScValType;
-  switch (sw) {
-    case T.scvBool():
-      return val.b() ? 'true' : 'false';
-    case T.scvVoid():
+  switch (val.type) {
+    case 'scvBool':
+      return val.b ? 'true' : 'false';
+    case 'scvVoid':
       return 'void';
-    case T.scvU32():
-      return String(val.u32());
-    case T.scvI32():
-      return String(val.i32());
-    case T.scvU64():
-      return val.u64().toBigInt().toString(10);
-    case T.scvI64():
-      return val.i64().toBigInt().toString(10);
-    case T.scvTimepoint():
-      return val.timepoint().toBigInt().toString(10);
-    case T.scvDuration():
-      return val.duration().toBigInt().toString(10);
-    case T.scvU128():
-    case T.scvI128():
-    case T.scvU256():
-    case T.scvI256():
+    case 'scvU32':
+      return String(val.u32);
+    case 'scvI32':
+      return String(val.i32);
+    case 'scvU64':
+      return val.u64.toString(10);
+    case 'scvI64':
+      return val.i64.toString(10);
+    case 'scvTimepoint':
+      return val.timepoint.toString(10);
+    case 'scvDuration':
+      return val.duration.toString(10);
+    case 'scvU128':
+    case 'scvI128':
+    case 'scvU256':
+    case 'scvI256':
       return scValToBigInt(val).toString(10);
-    case T.scvBytes():
-      return `0x${Buffer.from(val.bytes()).toString('hex')}`;
-    case T.scvString():
-      return val.str().toString('utf8');
-    case T.scvSymbol():
-      return val.sym().toString('utf8');
-    case T.scvAddress():
-      return scAddressToStrKey(val.address());
-    case T.scvVec(): {
-      const elems = val.vec() ?? [];
+    case 'scvBytes':
+      return `0x${bytesToHex(val.bytes.toBytes())}`;
+    case 'scvString':
+      return val.str.toString();
+    case 'scvSymbol':
+      return val.sym.toString();
+    case 'scvAddress':
+      return scAddressToStrKey(val.address);
+    case 'scvVec': {
+      const elems = val.vec ?? [];
       return `[${elems.map(formatScValRaw).join(', ')}]`;
     }
-    case T.scvMap(): {
-      const entries = val.map() ?? [];
+    case 'scvMap': {
+      const entries = val.map ?? [];
       const pairs = entries.map(
-        (e) => `${formatScValRaw(e.key())}: ${formatScValRaw(e.val())}`,
+        (e) => `${formatScValRaw(e.key)}: ${formatScValRaw(e.val)}`,
       );
       return `{${pairs.join(', ')}}`;
     }
-    case T.scvError():
-      return `error(${val.error().switch().name})`;
+    case 'scvError':
+      return `error(${val.error.type})`;
     default:
-      return `${sw.name}(${val.toXDR('base64')})`;
+      return `${val.type}(${val.toXdr('base64')})`;
   }
 }
 
 export function scValToBigIntSafe(val: xdr.ScVal): bigint | null {
-  const sw = val.switch();
-  const T = xdr.ScValType;
-  switch (sw) {
-    case T.scvU32():
-      return BigInt(val.u32());
-    case T.scvI32():
-      return BigInt(val.i32());
-    case T.scvU64():
-      return val.u64().toBigInt();
-    case T.scvI64():
-      return val.i64().toBigInt();
-    case T.scvTimepoint():
-      return val.timepoint().toBigInt();
-    case T.scvDuration():
-      return val.duration().toBigInt();
-    case T.scvU128():
-    case T.scvI128():
-    case T.scvU256():
-    case T.scvI256():
+  switch (val.type) {
+    case 'scvU32':
+      return BigInt(val.u32);
+    case 'scvI32':
+      return BigInt(val.i32);
+    case 'scvU64':
+      return val.u64;
+    case 'scvI64':
+      return val.i64;
+    case 'scvTimepoint':
+      return val.timepoint;
+    case 'scvDuration':
+      return val.duration;
+    case 'scvU128':
+    case 'scvI128':
+    case 'scvU256':
+    case 'scvI256':
       return scValToBigInt(val);
     default:
       return null;
   }
 }
 
-function decodeRawArgs(scVals: xdr.ScVal[]): DecodedRawArg[] {
+function decodeRawArgs(scVals: readonly xdr.ScVal[]): DecodedRawArg[] {
   return scVals.map((scVal, index) => ({
     index,
-    scValType: scVal.switch().name,
+    scValType: scVal.type,
     rawValue: formatScValRaw(scVal),
     scVal,
   }));
@@ -139,24 +136,21 @@ function decodeRawArgs(scVals: xdr.ScVal[]): DecodedRawArg[] {
 function decodeAuthorizedInvocation(
   inv: xdr.SorobanAuthorizedInvocation,
 ): DecodedAuthInvocation {
-  const fn = inv.function();
-  const fnSwitch = fn.switch();
-  const F = xdr.SorobanAuthorizedFunctionType;
+  const fn = inv.function;
+  const subInvocations = inv.subInvocations.map(decodeAuthorizedInvocation);
 
-  const subInvocations = inv.subInvocations().map(decodeAuthorizedInvocation);
-
-  if (fnSwitch === F.sorobanAuthorizedFunctionTypeContractFn()) {
-    const cfn = fn.contractFn();
+  if (fn.type === 'sorobanAuthorizedFunctionTypeContractFn') {
+    const cfn = fn.contractFn;
     return {
       functionType: 'CONTRACT_FN',
-      contractId: scAddressToStrKey(cfn.contractAddress()),
-      functionName: cfn.functionName().toString('utf8'),
-      args: decodeRawArgs(cfn.args()),
+      contractId: scAddressToStrKey(cfn.contractAddress),
+      functionName: cfn.functionName.toString(),
+      args: decodeRawArgs(cfn.args),
       subInvocations,
     };
   }
 
-  if (fnSwitch === F.sorobanAuthorizedFunctionTypeCreateContractV2HostFn()) {
+  if (fn.type === 'sorobanAuthorizedFunctionTypeCreateContractV2HostFn') {
     return {
       functionType: 'CREATE_CONTRACT_V2',
       args: [],
@@ -172,17 +166,15 @@ function decodeAuthorizedInvocation(
 }
 
 function decodeAuthEntries(
-  entries: xdr.SorobanAuthorizationEntry[],
+  entries: readonly xdr.SorobanAuthorizationEntry[],
   opEffectiveSource: string,
   opHasExplicitSource: boolean,
   hostContractFn: xdr.InvokeContractArgs,
 ): DecodedAuthEntry[] {
-  const hostContractFnXdr = hostContractFn.toXDR('base64');
+  const hostContractFnXdr = hostContractFn.toXdr('base64');
 
   return entries.map((entry) => {
-    const creds = entry.credentials();
-    const credsSwitch = creds.switch();
-    const C = xdr.SorobanCredentialsType;
+    const creds = entry.credentials;
 
     let credentialsKind: CredentialsKind = 'UNKNOWN';
     let isLegacyCredentials = false;
@@ -190,26 +182,31 @@ function decodeAuthEntries(
     let nonce: string | undefined;
     let signatureExpirationLedger: number | undefined;
 
-    if (credsSwitch === C.sorobanCredentialsSourceAccount()) {
+    if (creds.type === 'sorobanCredentialsSourceAccount') {
       credentialsKind = 'SOROBAN_CREDENTIALS_SOURCE_ACCOUNT';
       authorizer = opEffectiveSource;
-    } else if (credsSwitch === C.sorobanCredentialsAddress()) {
+    } else if (creds.type === 'sorobanCredentialsAddress') {
       credentialsKind = 'SOROBAN_CREDENTIALS_ADDRESS';
       isLegacyCredentials = true;
-      const addrCreds = creds.address();
-      authorizer = scAddressToAuthorizerBase(addrCreds.address());
-      nonce = addrCreds.nonce().toBigInt().toString(10);
-      signatureExpirationLedger = addrCreds.signatureExpirationLedger();
-    } else {
-      const name = String(credsSwitch.name ?? '');
-      if (name === 'sorobanCredentialsAddressV2') {
-        credentialsKind = 'SOROBAN_CREDENTIALS_ADDRESS_V2';
-      } else if (name === 'sorobanCredentialsAddressWithDelegates') {
-        credentialsKind = 'SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES';
-      }
+      const addrCreds = creds.address;
+      authorizer = scAddressToAuthorizerBase(addrCreds.address);
+      nonce = addrCreds.nonce.toString(10);
+      signatureExpirationLedger = addrCreds.signatureExpirationLedger;
+    } else if (creds.type === 'sorobanCredentialsAddressV2') {
+      credentialsKind = 'SOROBAN_CREDENTIALS_ADDRESS_V2';
+      const addrCreds = creds.addressV2;
+      authorizer = scAddressToAuthorizerBase(addrCreds.address);
+      nonce = addrCreds.nonce.toString(10);
+      signatureExpirationLedger = addrCreds.signatureExpirationLedger;
+    } else if (creds.type === 'sorobanCredentialsAddressWithDelegates') {
+      credentialsKind = 'SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES';
+      const addrCreds = creds.addressWithDelegates.addressCredentials;
+      authorizer = scAddressToAuthorizerBase(addrCreds.address);
+      nonce = addrCreds.nonce.toString(10);
+      signatureExpirationLedger = addrCreds.signatureExpirationLedger;
     }
 
-    const rootInvXdr = entry.rootInvocation();
+    const rootInvXdr = entry.rootInvocation;
     const rootInvocation = decodeAuthorizedInvocation(rootInvXdr);
 
     // §5.2 omittable check
@@ -217,14 +214,10 @@ function decodeAuthEntries(
     if (
       credentialsKind === 'SOROBAN_CREDENTIALS_SOURCE_ACCOUNT' &&
       !opHasExplicitSource &&
-      rootInvXdr.subInvocations().length === 0 &&
-      rootInvXdr.function().switch() ===
-        xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn()
+      rootInvXdr.subInvocations.length === 0 &&
+      rootInvXdr.function.type === 'sorobanAuthorizedFunctionTypeContractFn'
     ) {
-      const rootContractFnXdr = rootInvXdr
-        .function()
-        .contractFn()
-        .toXDR('base64');
+      const rootContractFnXdr = rootInvXdr.function.contractFn.toXdr('base64');
       omittable = rootContractFnXdr === hostContractFnXdr;
     }
 
@@ -241,33 +234,33 @@ function decodeAuthEntries(
 }
 
 function decodeOperations(
-  ops: xdr.Operation[],
+  ops: readonly xdr.Operation[],
   txSourceAccount: string,
 ): DecodedInvokeOperation[] {
   const result: DecodedInvokeOperation[] = [];
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i]!;
-    const body = op.body();
-    if (body.switch() !== xdr.OperationType.invokeHostFunction()) {
+    const body = op.body;
+    if (body.type !== 'invokeHostFunction') {
       continue;
     }
-    const invokeOp = body.invokeHostFunctionOp();
-    const hostFn = invokeOp.hostFunction();
-    if (hostFn.switch() !== xdr.HostFunctionType.hostFunctionTypeInvokeContract()) {
+    const invokeOp = body.invokeHostFunctionOp;
+    const hostFn = invokeOp.hostFunction;
+    if (hostFn.type !== 'hostFunctionTypeInvokeContract') {
       continue;
     }
 
-    const opSourceMux = op.sourceAccount();
+    const opSourceMux = op.sourceAccount;
     const opSource = opSourceMux ? muxedAccountToBaseAddress(opSourceMux) : undefined;
     const effectiveSource = opSource ?? txSourceAccount;
 
-    const invokeContract = hostFn.invokeContract();
-    const contractId = scAddressToStrKey(invokeContract.contractAddress());
-    const functionName = invokeContract.functionName().toString('utf8');
-    const args = decodeRawArgs(invokeContract.args());
+    const invokeContract = hostFn.invokeContract;
+    const contractId = scAddressToStrKey(invokeContract.contractAddress);
+    const functionName = invokeContract.functionName.toString();
+    const args = decodeRawArgs(invokeContract.args);
     const authEntries = decodeAuthEntries(
-      invokeOp.auth(),
+      invokeOp.auth,
       effectiveSource,
       opSource !== undefined,
       invokeContract,
@@ -290,7 +283,7 @@ function decodeOperations(
 /**
  * Decodes a base64 XDR string representing either:
  *  - TransactionEnvelope (Tx v0, Tx v1, FeeBumpTransaction using INNER tx source per §5.2)
- *  - SEP-43 HashIDPreimage (ENVELOPE_TYPE_SOROBAN_AUTHORIZATION / future address-bound preimage)
+ *  - SEP-43 HashIDPreimage (ENVELOPE_TYPE_SOROBAN_AUTHORIZATION / ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS)
  */
 export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
   const trimmed = base64Xdr.trim();
@@ -300,41 +293,41 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
 
   // First try TransactionEnvelope
   try {
-    const env = xdr.TransactionEnvelope.fromXDR(trimmed, 'base64');
-    const sw = env.switch();
-    const E = xdr.EnvelopeType;
+    const env = xdr.TransactionEnvelope.fromXdr(trimmed, 'base64');
 
-    if (sw === E.envelopeTypeTxV0()) {
-      const txV0 = env.v0().tx();
-      const sourceAccount = StrKey.encodeEd25519PublicKey(txV0.sourceAccountEd25519());
+    if (env.type === 'envelopeTypeTxV0') {
+      const txV0 = env.v0.tx;
+      const sourceAccount = StrKey.encodeEd25519PublicKey(
+        txV0.sourceAccountEd25519.toBytes(),
+      );
       return {
         kind: 'TX_V0',
         sourceAccount,
-        operations: decodeOperations(txV0.operations(), sourceAccount),
+        operations: decodeOperations(txV0.operations, sourceAccount),
       };
     }
 
-    if (sw === E.envelopeTypeTx()) {
-      const txV1 = env.v1().tx();
-      const sourceAccount = muxedAccountToBaseAddress(txV1.sourceAccount());
+    if (env.type === 'envelopeTypeTx') {
+      const txV1 = env.v1.tx;
+      const sourceAccount = muxedAccountToBaseAddress(txV1.sourceAccount);
       return {
         kind: 'TX_V1',
         sourceAccount,
-        operations: decodeOperations(txV1.operations(), sourceAccount),
+        operations: decodeOperations(txV1.operations, sourceAccount),
       };
     }
 
-    if (sw === E.envelopeTypeTxFeeBump()) {
-      const feeBumpTx = env.feeBump().tx();
-      const feeSourceAccount = muxedAccountToBaseAddress(feeBumpTx.feeSource());
-      const innerTx = feeBumpTx.innerTx().v1().tx();
+    if (env.type === 'envelopeTypeTxFeeBump') {
+      const feeBumpTx = env.feeBump.tx;
+      const feeSourceAccount = muxedAccountToBaseAddress(feeBumpTx.feeSource);
+      const innerTx = feeBumpTx.innerTx.v1.tx;
       // §5.2: For a fee-bump transaction, the inner transaction's source is used, NOT the fee source!
-      const innerSourceAccount = muxedAccountToBaseAddress(innerTx.sourceAccount());
+      const innerSourceAccount = muxedAccountToBaseAddress(innerTx.sourceAccount);
       return {
         kind: 'FEE_BUMP',
         sourceAccount: innerSourceAccount,
         feeSourceAccount,
-        operations: decodeOperations(innerTx.operations(), innerSourceAccount),
+        operations: decodeOperations(innerTx.operations, innerSourceAccount),
       };
     }
   } catch {
@@ -343,24 +336,39 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
 
   // Try SEP-43 HashIDPreimage
   try {
-    const preimage = xdr.HashIdPreimage.fromXDR(trimmed, 'base64');
-    const sw = preimage.switch();
-    if (sw === xdr.EnvelopeType.envelopeTypeSorobanAuthorization()) {
-      const auth = preimage.sorobanAuthorization();
+    const preimage = xdr.HashIdPreimage.fromXdr(trimmed, 'base64');
+    if (preimage.type === 'envelopeTypeSorobanAuthorization') {
+      const auth = preimage.sorobanAuthorization;
       return {
         kind: 'HASH_ID_PREIMAGE_SOROBAN_AUTH',
         operations: [],
         preimageAuth: {
           preimageType: 'ENVELOPE_TYPE_SOROBAN_AUTHORIZATION',
-          networkIdHex: Buffer.from(auth.networkId()).toString('hex'),
-          nonce: auth.nonce().toBigInt().toString(10),
-          signatureExpirationLedger: auth.signatureExpirationLedger(),
+          networkIdHex: bytesToHex(auth.networkId.toBytes()),
+          nonce: auth.nonce.toString(10),
+          signatureExpirationLedger: auth.signatureExpirationLedger,
           isLegacy: true,
-          invocation: decodeAuthorizedInvocation(auth.invocation()),
+          invocation: decodeAuthorizedInvocation(auth.invocation),
         },
       };
     }
-    throw new Error(`Unsupported HashIDPreimage type: ${sw.name}`);
+    if (preimage.type === 'envelopeTypeSorobanAuthorizationWithAddress') {
+      const auth = preimage.sorobanAuthorizationWithAddress;
+      return {
+        kind: 'HASH_ID_PREIMAGE_SOROBAN_AUTH',
+        operations: [],
+        preimageAuth: {
+          preimageType: 'ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS',
+          networkIdHex: bytesToHex(auth.networkId.toBytes()),
+          nonce: auth.nonce.toString(10),
+          signatureExpirationLedger: auth.signatureExpirationLedger,
+          authorizer: scAddressToAuthorizerBase(auth.address),
+          isLegacy: false,
+          invocation: decodeAuthorizedInvocation(auth.invocation),
+        },
+      };
+    }
+    throw new Error(`Unsupported HashIDPreimage type: ${preimage.type}`);
   } catch (err) {
     throw new Error(
       `Failed to decode XDR as TransactionEnvelope or HashIDPreimage: ${
@@ -399,13 +407,13 @@ export function extractValueAtPath(
 
   for (const seg of rest) {
     if (typeof seg === 'number') {
-      if (currentVal.switch() !== xdr.ScValType.scvVec()) {
+      if (currentVal.type !== 'scvVec') {
         return {
           status: 'error',
-          reason: `Expected SCV_VEC at index ${seg}, got ${currentVal.switch().name}.`,
+          reason: `Expected SCV_VEC at index ${seg}, got ${currentVal.type}.`,
         };
       }
-      const vec = currentVal.vec() ?? [];
+      const vec = currentVal.vec ?? [];
 
       if (currentType.kind === 'vec') {
         const idx = seg < 0 ? vec.length + seg : seg;
@@ -461,10 +469,10 @@ export function extractValueAtPath(
       }
     } else {
       // String segment -> struct member in SCV_MAP
-      if (currentVal.switch() !== xdr.ScValType.scvMap()) {
+      if (currentVal.type !== 'scvMap') {
         return {
           status: 'error',
-          reason: `Expected SCV_MAP for struct member "${seg}", got ${currentVal.switch().name}.`,
+          reason: `Expected SCV_MAP for struct member "${seg}", got ${currentVal.type}.`,
         };
       }
       if (currentType.kind !== 'udt') {
@@ -487,11 +495,9 @@ export function extractValueAtPath(
           reason: `Struct "${currentType.name}" has no member "${seg}".`,
         };
       }
-      const entries = currentVal.map() ?? [];
+      const entries = currentVal.map ?? [];
       const found = entries.find(
-        (e) =>
-          e.key().switch() === xdr.ScValType.scvSymbol() &&
-          e.key().sym().toString('utf8') === seg,
+        (e) => e.key.type === 'scvSymbol' && e.key.sym.toString() === seg,
       );
       if (!found) {
         // §4.4 + CAP-86: sparse struct map may omit empty `option` member -> SCV_VOID
@@ -505,7 +511,7 @@ export function extractValueAtPath(
           };
         }
       } else {
-        currentVal = found.val();
+        currentVal = found.val;
         currentType = memberSpec.type;
       }
     }
@@ -522,60 +528,57 @@ export function checkScValMatchesType(
   specType: Sep48Type,
   role: 'field' | 'token' | 'auth',
 ): boolean {
-  const sw = val.switch();
-  const T = xdr.ScValType;
-  const A = xdr.ScAddressType;
-
   if (role === 'token') {
     return (
-      sw === T.scvAddress() &&
-      val.address().switch() === A.scAddressTypeContract()
+      val.type === 'scvAddress' &&
+      val.address.type === 'scAddressTypeContract'
     );
   }
 
   if (role === 'auth') {
-    if (sw !== T.scvAddress()) return false;
-    const addrType = val.address().switch();
+    if (val.type !== 'scvAddress') return false;
+    const addrType = val.address.type;
     return (
-      addrType === A.scAddressTypeAccount() ||
-      addrType === A.scAddressTypeContract()
+      addrType === 'scAddressTypeAccount' ||
+      addrType === 'scAddressTypeContract'
     );
   }
 
   switch (specType.kind) {
     case 'u32':
-      return sw === T.scvU32();
+      return val.type === 'scvU32';
     case 'i32':
-      return sw === T.scvI32();
+      return val.type === 'scvI32';
     case 'u64':
-      return sw === T.scvU64();
+      return val.type === 'scvU64';
     case 'i64':
-      return sw === T.scvI64();
+      return val.type === 'scvI64';
     case 'u128':
-      return sw === T.scvU128();
+      return val.type === 'scvU128';
     case 'i128':
-      return sw === T.scvI128();
+      return val.type === 'scvI128';
     case 'timepoint':
-      return sw === T.scvTimepoint();
+      return val.type === 'scvTimepoint';
     case 'duration':
-      return sw === T.scvDuration();
+      return val.type === 'scvDuration';
     case 'bool':
-      return sw === T.scvBool();
+      return val.type === 'scvBool';
     case 'address': {
-      if (sw !== T.scvAddress()) return false;
-      const addrType = val.address().switch();
+      if (val.type !== 'scvAddress') return false;
+      const addrType = val.address.type;
       return (
-        addrType === A.scAddressTypeAccount() ||
-        addrType === A.scAddressTypeContract()
+        addrType === 'scAddressTypeAccount' ||
+        addrType === 'scAddressTypeContract'
       );
     }
     case 'muxed_address': {
-      if (sw !== T.scvAddress()) return false;
-      const addrType = val.address().switch();
+      if (val.type !== 'scvAddress') return false;
+      const addrType = val.address.type;
       return (
-        addrType === A.scAddressTypeAccount() ||
-        addrType === A.scAddressTypeContract() ||
-        addrType === A.scAddressTypeMuxedAccount()
+        addrType === 'scAddressTypeAccount' ||
+        addrType === 'scAddressTypeContract' ||
+        addrType === 'scAddressTypeMuxedAccount' ||
+        addrType === 'scAddressTypeMuxedContract'
       );
     }
     default:

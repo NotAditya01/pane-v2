@@ -6,8 +6,16 @@ use soroban_sdk::{
 };
 
 const MAX_URI_LEN: u32 = 256;
-const PERSISTENT_LIFETIME_THRESHOLD: u32 = 120_960;
-const PERSISTENT_BUMP_AMOUNT: u32 = 518_400;
+const MAX_ROTATION_DEPTH: u32 = 8;
+const PERSISTENT_LIFETIME_THRESHOLD: u32 = 518_400;
+const PERSISTENT_BUMP_AMOUNT: u32 = 6_312_000;
+
+fn extend_persistent_ttl(env: &Env, key: &DataKey) {
+    let max_ttl = env.storage().max_ttl();
+    let bump = PERSISTENT_BUMP_AMOUNT.min(max_ttl);
+    let threshold = PERSISTENT_LIFETIME_THRESHOLD.min(bump);
+    env.storage().persistent().extend_ttl(key, threshold, bump);
+}
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -23,6 +31,7 @@ pub struct Attestation {
 pub enum DataKey {
     Attestation(BytesN<32>, Address),
     RevokedHash(Address, BytesN<32>),
+    RotatedTo(Address),
 }
 
 #[contracterror]
@@ -33,6 +42,11 @@ pub enum RegistryError {
     AlreadyRevokedHash = 2,
     NotFound = 3,
     AlreadyRevoked = 4,
+    SelfRotation = 5,
+    AlreadyRotated = 6,
+    RotationCycle = 7,
+    NotActiveCurator = 8,
+    MaxRotationDepth = 9,
 }
 
 #[contractevent(topics = ["register"])]
@@ -55,6 +69,16 @@ pub struct RevokeEvent {
     #[topic]
     pub curator: Address,
     pub descriptor_sha256: BytesN<32>,
+    pub ledger: u32,
+}
+
+#[contractevent(topics = ["rotate_key"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RotateKeyEvent {
+    #[topic]
+    pub old_key: Address,
+    #[topic]
+    pub new_key: Address,
     pub ledger: u32,
 }
 
@@ -98,7 +122,7 @@ impl PaneRegistry {
         let key = DataKey::Attestation(wasm_hash.clone(), curator.clone());
         let storage = env.storage().persistent();
         storage.set(&key, &attestation);
-        storage.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        extend_persistent_ttl(&env, &key);
 
         RegisterEvent {
             wasm_hash,
@@ -118,7 +142,127 @@ impl PaneRegistry {
         wasm_hash: BytesN<32>,
     ) -> Result<(), RegistryError> {
         curator.require_auth();
+        Self::revoke_internal(&env, curator, wasm_hash)
+    }
 
+    pub fn rotate_key(
+        env: Env,
+        old_key: Address,
+        new_key: Address,
+    ) -> Result<(), RegistryError> {
+        if old_key == new_key {
+            return Err(RegistryError::SelfRotation);
+        }
+
+        old_key.require_auth();
+        new_key.require_auth();
+
+        let storage = env.storage().persistent();
+        let rot_key = DataKey::RotatedTo(old_key.clone());
+        if storage.has(&rot_key) {
+            return Err(RegistryError::AlreadyRotated);
+        }
+
+        // Walk up to MAX_ROTATION_DEPTH hops from new_key to reject cycles and over-deep chains.
+        let mut current = new_key.clone();
+        let mut hops: u32 = 0;
+        while let Some(next) = storage.get::<_, Address>(&DataKey::RotatedTo(current.clone())) {
+            if next == old_key {
+                return Err(RegistryError::RotationCycle);
+            }
+            hops += 1;
+            if hops >= MAX_ROTATION_DEPTH {
+                return Err(RegistryError::MaxRotationDepth);
+            }
+            current = next;
+        }
+
+        storage.set(&rot_key, &new_key);
+        extend_persistent_ttl(&env, &rot_key);
+
+        let ledger = env.ledger().sequence();
+        RotateKeyEvent {
+            old_key,
+            new_key,
+            ledger,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    pub fn get_rotated_to(env: Env, curator: Address) -> Option<Address> {
+        let key = DataKey::RotatedTo(curator);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn revoke_rotated(
+        env: Env,
+        original_curator: Address,
+        caller: Address,
+        wasm_hash: BytesN<32>,
+    ) -> Result<(), RegistryError> {
+        caller.require_auth();
+
+        let storage = env.storage().persistent();
+        let mut current = original_curator.clone();
+        let mut hops: u32 = 0;
+        while let Some(next) = storage.get::<_, Address>(&DataKey::RotatedTo(current.clone())) {
+            hops += 1;
+            if hops > MAX_ROTATION_DEPTH {
+                return Err(RegistryError::MaxRotationDepth);
+            }
+            current = next;
+        }
+
+        if current != caller {
+            return Err(RegistryError::NotActiveCurator);
+        }
+
+        Self::revoke_internal(&env, original_curator, wasm_hash)
+    }
+
+    pub fn bump_ttl(
+        env: Env,
+        wasm_hash: BytesN<32>,
+        curator: Address,
+    ) -> Result<(), RegistryError> {
+        let key = DataKey::Attestation(wasm_hash, curator);
+        if !env.storage().persistent().has(&key) {
+            return Err(RegistryError::NotFound);
+        }
+        extend_persistent_ttl(&env, &key);
+        Ok(())
+    }
+
+    pub fn bump_revoked_ttl(
+        env: Env,
+        curator: Address,
+        descriptor_sha256: BytesN<32>,
+    ) -> Result<(), RegistryError> {
+        let key = DataKey::RevokedHash(curator, descriptor_sha256);
+        if !env.storage().persistent().has(&key) {
+            return Err(RegistryError::NotFound);
+        }
+        extend_persistent_ttl(&env, &key);
+        Ok(())
+    }
+
+    pub fn get(env: Env, wasm_hash: BytesN<32>, curator: Address) -> Option<Attestation> {
+        let key = DataKey::Attestation(wasm_hash, curator);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn is_hash_revoked(env: Env, curator: Address, descriptor_sha256: BytesN<32>) -> bool {
+        let key = DataKey::RevokedHash(curator, descriptor_sha256);
+        env.storage().persistent().get(&key).unwrap_or(false)
+    }
+
+    fn revoke_internal(
+        env: &Env,
+        curator: Address,
+        wasm_hash: BytesN<32>,
+    ) -> Result<(), RegistryError> {
         let key = DataKey::Attestation(wasm_hash.clone(), curator.clone());
         let storage = env.storage().persistent();
         let mut attestation: Attestation = storage.get(&key).ok_or(RegistryError::NotFound)?;
@@ -136,12 +280,8 @@ impl PaneRegistry {
             DataKey::RevokedHash(curator.clone(), attestation.descriptor_sha256.clone());
         storage.set(&revoked_key, &true);
 
-        storage.extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
-        storage.extend_ttl(
-            &revoked_key,
-            PERSISTENT_LIFETIME_THRESHOLD,
-            PERSISTENT_BUMP_AMOUNT,
-        );
+        extend_persistent_ttl(env, &key);
+        extend_persistent_ttl(env, &revoked_key);
 
         RevokeEvent {
             wasm_hash,
@@ -149,19 +289,9 @@ impl PaneRegistry {
             descriptor_sha256: attestation.descriptor_sha256,
             ledger,
         }
-        .publish(&env);
+        .publish(env);
 
         Ok(())
-    }
-
-    pub fn get(env: Env, wasm_hash: BytesN<32>, curator: Address) -> Option<Attestation> {
-        let key = DataKey::Attestation(wasm_hash, curator);
-        env.storage().persistent().get(&key)
-    }
-
-    pub fn is_hash_revoked(env: Env, curator: Address, descriptor_sha256: BytesN<32>) -> bool {
-        let key = DataKey::RevokedHash(curator, descriptor_sha256);
-        env.storage().persistent().get(&key).unwrap_or(false)
     }
 }
 

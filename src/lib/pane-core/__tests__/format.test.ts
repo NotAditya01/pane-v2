@@ -6,9 +6,9 @@ import {
   formatEnum,
   formatPercent,
   formatTimestamp,
+  getReflectorUsdEstimate,
   sha256Utf8Hex,
-} from '../format.js';
-import { getReflectorUsdEstimate } from '../reflector.js';
+} from '../index.js';
 
 const I128_MAX = (1n << 127n) - 1n; // 170141183460469231731687303715884105727
 

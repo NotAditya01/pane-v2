@@ -83,22 +83,25 @@ export async function lookup(id: string, network: Network) {
       new xdr.LedgerKeyContractData({
         contract: Address.fromString(id).toScAddress(),
         key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent(),
+        durability: xdr.ContractDataDurability.persistent,
       }),
     );
     const instance = (await server.getLedgerEntries(key)).entries[0];
-    if (!instance) return null;
-    const executable = instance.val.contractData().val().instance().executable();
-    if (executable.switch() === xdr.ContractExecutableType.contractExecutableStellarAsset())
+    if (!instance || instance.val.type !== 'contractData') return null;
+    const val = instance.val.contractData.val;
+    if (val.type !== 'scvContractInstance') return null;
+    const executable = val.instance.executable;
+    if (executable.type === 'contractExecutableStellarAsset')
       return { id, network, sep48: 'Native SAC', wasmHash: null, spec: null };
-    wasmHash = executable.wasmHash().toString('hex');
+    if (executable.type !== 'contractExecutableWasm') return null;
+    wasmHash = Buffer.from(executable.wasmHash.toBytes()).toString('hex');
   }
   const codeKey = xdr.LedgerKey.contractCode(
     new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHash, 'hex') }),
   );
   const entry = (await server.getLedgerEntries(codeKey)).entries[0];
-  if (!entry) return null;
-  const bytes = entry.val.contractCode().code();
+  if (!entry || entry.val.type !== 'contractCode') return null;
+  const bytes = entry.val.contractCode.code;
   if (createHash('sha256').update(bytes).digest('hex') !== wasmHash)
     throw Error('Unexpected Wasm bytes');
   let spec = null;

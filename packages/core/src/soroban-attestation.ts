@@ -7,6 +7,7 @@ import {
   rpc,
   xdr,
 } from '@stellar/stellar-sdk';
+import { bytesToHex, hexToBytes } from './bytes.js';
 import type { AttestationProvider, OnChainAttestation } from './types.js';
 
 export interface SorobanAttestationProviderOptions {
@@ -27,10 +28,10 @@ export function decodeAttestationScVal(
   wasmHash: string,
   curator: string,
 ): OnChainAttestation | null {
-  if (!retval || retval.switch() === xdr.ScValType.scvVoid()) {
+  if (!retval || retval.type === 'scvVoid') {
     return null;
   }
-  if (retval.switch() !== xdr.ScValType.scvMap()) {
+  if (retval.type !== 'scvMap') {
     return null;
   }
 
@@ -39,18 +40,18 @@ export function decodeAttestationScVal(
   let ledger: number | null = null;
   let revoked: boolean | null = null;
 
-  for (const entry of retval.map() ?? []) {
-    if (entry.key().switch() !== xdr.ScValType.scvSymbol()) continue;
-    const key = entry.key().sym().toString('utf8');
-    const val = entry.val();
-    if (key === 'descriptor_sha256' && val.switch() === xdr.ScValType.scvBytes()) {
-      descriptorSha256 = Buffer.from(val.bytes()).toString('hex').toLowerCase();
-    } else if (key === 'uri' && val.switch() === xdr.ScValType.scvString()) {
-      uri = val.str().toString('utf8');
-    } else if (key === 'ledger' && val.switch() === xdr.ScValType.scvU32()) {
-      ledger = val.u32();
-    } else if (key === 'revoked' && val.switch() === xdr.ScValType.scvBool()) {
-      revoked = val.b();
+  for (const entry of retval.map ?? []) {
+    if (entry.key.type !== 'scvSymbol') continue;
+    const key = entry.key.sym.toString();
+    const val = entry.val;
+    if (key === 'descriptor_sha256' && val.type === 'scvBytes') {
+      descriptorSha256 = bytesToHex(val.bytes.toBytes()).toLowerCase();
+    } else if (key === 'uri' && val.type === 'scvString') {
+      uri = val.str.toString();
+    } else if (key === 'ledger' && val.type === 'scvU32') {
+      ledger = val.u32;
+    } else if (key === 'revoked' && val.type === 'scvBool') {
+      revoked = val.b;
     }
   }
 
@@ -72,10 +73,10 @@ export function decodeAttestationScVal(
  * Decodes `bool` returned by `pane-registry::is_hash_revoked(curator, descriptor_sha256)`.
  */
 export function decodeBoolScVal(retval: xdr.ScVal | null | undefined): boolean {
-  if (!retval || retval.switch() !== xdr.ScValType.scvBool()) {
+  if (!retval || retval.type !== 'scvBool') {
     return false;
   }
-  return retval.b();
+  return retval.b;
 }
 
 function isHex32(value: string): boolean {
@@ -120,7 +121,7 @@ export function createSorobanAttestationProvider(
       try {
         const retval = await callReadOnly(
           'get',
-          xdr.ScVal.scvBytes(Buffer.from(wasmHash, 'hex')),
+          xdr.ScVal.scvBytes(hexToBytes(wasmHash)),
           Address.fromString(curator).toScVal(),
         );
         return decodeAttestationScVal(retval, wasmHash, curator);
@@ -135,7 +136,7 @@ export function createSorobanAttestationProvider(
         const retval = await callReadOnly(
           'is_hash_revoked',
           Address.fromString(curator).toScVal(),
-          xdr.ScVal.scvBytes(Buffer.from(descriptorSha256, 'hex')),
+          xdr.ScVal.scvBytes(hexToBytes(descriptorSha256)),
         );
         return decodeBoolScVal(retval);
       } catch {
