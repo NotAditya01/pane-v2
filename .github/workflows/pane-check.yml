@@ -1,0 +1,37 @@
+name: Pane Check
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Contract Descriptors
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build @pane/core and pane-check
+        run: |
+          npm run build -w @pane/core
+          npm run build -w pane-check
+
+      - name: Validate registry descriptors
+        uses: ./.github/actions/pane-check
+        with:
+          descriptors: registry/descriptors/*.json
+          strict: 'false'
+          report-path: pane-report.json
