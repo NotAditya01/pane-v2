@@ -17,6 +17,8 @@ interface CacheEntry {
  */
 export class AttestationCache {
   private readonly store = new Map<string, CacheEntry>();
+  /** M7: Provider-owned WeakMap stores so short-lived providers are garbage-collected cleanly. */
+  private providerStores = new WeakMap<AttestationProvider, Map<string, CacheEntry>>();
 
   get(key: string, now: number = Date.now()): AttestationVerificationResult | null {
     const entry = this.store.get(key);
@@ -40,28 +42,51 @@ export class AttestationCache {
     });
   }
 
+  getForProvider(
+    provider: AttestationProvider,
+    key: string,
+    now: number = Date.now(),
+  ): AttestationVerificationResult | null {
+    const map = this.providerStores.get(provider);
+    if (!map) return null;
+    const entry = map.get(key);
+    if (!entry) return null;
+    if (now >= entry.expiresAt) {
+      map.delete(key);
+      return null;
+    }
+    return { ...entry.result, fromCache: true };
+  }
+
+  setForProvider(
+    provider: AttestationProvider,
+    key: string,
+    result: AttestationVerificationResult,
+    ttlMs: number = DEFAULT_ATTESTATION_CACHE_TTL_MS,
+    now: number = Date.now(),
+  ): void {
+    let map = this.providerStores.get(provider);
+    if (!map) {
+      map = new Map<string, CacheEntry>();
+      this.providerStores.set(provider, map);
+    }
+    map.set(key, {
+      expiresAt: now + ttlMs,
+      result: { ...result, fromCache: false },
+    });
+  }
+
+  get size(): number {
+    return this.store.size;
+  }
+
   clear(): void {
     this.store.clear();
+    this.providerStores = new WeakMap<AttestationProvider, Map<string, CacheEntry>>();
   }
 }
 
 export const defaultAttestationCache = new AttestationCache();
-
-const providerInstanceIds = new WeakMap<AttestationProvider, number>();
-let nextProviderInstanceId = 1;
-
-function getProviderCacheScope(provider: AttestationProvider, explicitScope?: string): string {
-  const parts: string[] = [];
-  if (explicitScope) parts.push(explicitScope);
-  if (provider.cacheScope) parts.push(provider.cacheScope);
-  let id = providerInstanceIds.get(provider);
-  if (id === undefined) {
-    id = nextProviderInstanceId++;
-    providerInstanceIds.set(provider, id);
-  }
-  parts.push(`provider#${id}`);
-  return parts.join('|');
-}
 
 export interface VerifyAttestationOptions {
   wasmHash: string;
@@ -105,12 +130,14 @@ export async function verifyAttestation(
 
   const expectedHex = descriptorSha256.toLowerCase();
   const trustedSet = new Set(trustedCurators);
-  // M7: Always scope cache entries by provider instance + network/registry scope so distinct providers never collide.
-  const scopePrefix = `${getProviderCacheScope(provider, opts.cacheScope)}:`;
+  // M7: Scope cache entries inside a provider-owned WeakMap (plus explicit/provider scope string)
+  // so distinct providers are isolated and short-lived providers never leak into a global Map.
+  const scopeParts = [opts.cacheScope, provider.cacheScope].filter(Boolean);
+  const scopePrefix = scopeParts.length > 0 ? `${scopeParts.join('|')}:` : '';
   const cacheKey = `${scopePrefix}${wasmHash.toLowerCase()}:${expectedHex}:${curators.join(',')}:${trustedCurators.join(',')}`;
 
   if (!skipCache) {
-    const cached = cache.get(cacheKey, now);
+    const cached = cache.getForProvider(provider, cacheKey, now);
     if (cached) return cached;
   }
 
@@ -155,7 +182,7 @@ export async function verifyAttestation(
           ? `Descriptor hash ${expectedHex} is permanently revoked by curator ${curator}.`
           : `Attestation for wasm ${wasmHash} by curator ${curator} has been revoked.`,
       };
-      cache.set(cacheKey, result, cacheTtlMs, now);
+      cache.setForProvider(provider, cacheKey, result, cacheTtlMs, now);
       return result;
     }
 
@@ -195,7 +222,7 @@ export async function verifyAttestation(
       fromCache: false,
       reason: `On-chain descriptor_sha256 (${hashMismatch.attestation.descriptorSha256}) does not match descriptor bytes (${expectedHex}).`,
     };
-    cache.set(cacheKey, result, cacheTtlMs, now);
+    cache.setForProvider(provider, cacheKey, result, cacheTtlMs, now);
     return result;
   }
 
@@ -220,7 +247,7 @@ export async function verifyAttestation(
       actualSha256: trustedMatch.attestation.descriptorSha256.toLowerCase(),
       fromCache: false,
     };
-    cache.set(cacheKey, result, cacheTtlMs, now);
+    cache.setForProvider(provider, cacheKey, result, cacheTtlMs, now);
     return result;
   }
 
@@ -235,7 +262,7 @@ export async function verifyAttestation(
       fromCache: false,
       reason: `Attested by ${untrustedMatch.curator}, who is not in the trusted curator allowlist.`,
     };
-    cache.set(cacheKey, result, cacheTtlMs, now);
+    cache.setForProvider(provider, cacheKey, result, cacheTtlMs, now);
     return result;
   }
 
@@ -245,6 +272,6 @@ export async function verifyAttestation(
     expectedSha256: expectedHex,
     fromCache: false,
   };
-  cache.set(cacheKey, result, cacheTtlMs, now);
+  cache.setForProvider(provider, cacheKey, result, cacheTtlMs, now);
   return result;
 }

@@ -16,6 +16,13 @@ export const DEFAULT_RPC_URLS: Readonly<Record<string, string>> = {
 const MAX_KEYS_PER_RPC_BATCH = 200;
 
 /**
+ * H9/H3: Validates that a ledger sequence number is a positive safe integer.
+ */
+export function isValidPositiveLedger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+/**
  * Infers the default Soroban RPC URL from a Stellar `networkPassphrase`,
  * unless an explicit `rpcUrl` override is provided.
  */
@@ -136,6 +143,7 @@ export function createSorobanRpcClient(
       const byKey = new Map<string, RawLedgerEntryResult>();
       let latestLedger = 0;
       let minLedger = 0;
+      let anyInvalidLedger = false;
 
       for (let i = 0; i < uniqueBase64.length; i += MAX_KEYS_PER_RPC_BATCH) {
         const chunk = uniqueBase64.slice(i, i + MAX_KEYS_PER_RPC_BATCH);
@@ -144,13 +152,16 @@ export function createSorobanRpcClient(
           entries?: RawLedgerEntryResult[] | null;
         }>('getLedgerEntries', { keys: chunk });
 
-        if (typeof res.latestLedger === 'number' && res.latestLedger > 0) {
+        if (isValidPositiveLedger(res.latestLedger)) {
           if (res.latestLedger > latestLedger) {
             latestLedger = res.latestLedger;
           }
           if (minLedger === 0 || res.latestLedger < minLedger) {
             minLedger = res.latestLedger;
           }
+        } else {
+          // H9: Never skip invalid/missing/non-positive chunk ledgers; mark minLedger indeterminate (0).
+          anyInvalidLedger = true;
         }
         for (const entry of res.entries ?? []) {
           allEntries.push(entry);
@@ -158,7 +169,12 @@ export function createSorobanRpcClient(
         }
       }
 
-      return { latestLedger, minLedger: minLedger || latestLedger, entries: allEntries, byKey };
+      return {
+        latestLedger,
+        minLedger: anyInvalidLedger ? 0 : minLedger,
+        entries: allEntries,
+        byKey,
+      };
     },
 
     async simulateTransaction(

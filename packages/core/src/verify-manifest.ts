@@ -1,7 +1,7 @@
 import { sha256Utf8Hex } from './format.js';
 import { checkQuorum } from './quorum.js';
 import { fetchContractCode, resolveContractExecutable } from './resolver.js';
-import { createSorobanRpcClient } from './rpc.js';
+import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
 import type {
   PaneWarning,
   QuorumReport,
@@ -64,8 +64,13 @@ export async function verifyManifest(
   });
 
   warnings.push(...resolved.warnings);
-  let latestLedger = resolved.latestLedger;
-  let minLedger = resolved.minLedger ?? resolved.latestLedger;
+  let latestLedger = isValidPositiveLedger(resolved.latestLedger) ? resolved.latestLedger : 0;
+  let minLedger = isValidPositiveLedger(resolved.minLedger)
+    ? resolved.minLedger
+    : isValidPositiveLedger(resolved.latestLedger)
+      ? resolved.latestLedger
+      : 0;
+  let ledgerProvenanceInvalid = !isValidPositiveLedger(minLedger) || !isValidPositiveLedger(latestLedger);
 
   // C2: Verified SACs use trusted built-in SAC descriptors; never promote arbitrary external manifests.
   if (resolved.kind === 'stellar_asset') {
@@ -183,7 +188,10 @@ export async function verifyManifest(
     if (quorumReport.latestLedger && (!latestLedger || quorumReport.latestLedger > latestLedger)) {
       latestLedger = quorumReport.latestLedger;
     }
-    if (quorumReport.minLedger && (!minLedger || quorumReport.minLedger < minLedger)) {
+    if (!isValidPositiveLedger(quorumReport.minLedger) || !isValidPositiveLedger(quorumReport.latestLedger)) {
+      ledgerProvenanceInvalid = true;
+      minLedger = 0;
+    } else if (minLedger === 0 || quorumReport.minLedger < minLedger) {
       minLedger = quorumReport.minLedger;
     }
 
@@ -232,7 +240,7 @@ export async function verifyManifest(
     status = 'mismatch';
   } else if (stale) {
     status = 'stale';
-  } else if (missingInvokedFunction) {
+  } else if (missingInvokedFunction || ledgerProvenanceInvalid) {
     status = 'unverified';
   } else if (quorumReport?.status === 'verified') {
     status = 'verified';
@@ -250,7 +258,7 @@ export async function verifyManifest(
     quorumReport,
     validation,
     warnings,
-    latestLedger,
-    minLedger,
+    latestLedger: latestLedger || undefined,
+    minLedger: ledgerProvenanceInvalid ? 0 : minLedger || undefined,
   };
 }

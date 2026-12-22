@@ -29,6 +29,8 @@ export interface FieldDescriptor {
   true?: string;
   false?: string;
   values?: Record<string, string>;
+  /** Optional explicit role for spending reconciliation (H2). */
+  role?: 'spend' | 'output' | 'info';
 }
 
 export interface FunctionDescriptor {
@@ -608,6 +610,7 @@ export interface SimulateDiffResult {
   unexpectedCalls: UnexpectedCall[];
   warnings: PaneWarning[];
   malformedEvidence?: boolean;
+  unresolvedSacEvidence?: boolean;
   offlinePreimage?: boolean;
   upgradeDetected?: boolean;
   hasExecutionResults?: boolean;

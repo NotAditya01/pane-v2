@@ -4,7 +4,7 @@ import { decodeToMuxedIdMap } from './cap84.js';
 import { formatAmount } from './format.js';
 import { buildContractInstanceLedgerKey } from './resolver.js';
 import { DEFAULT_DISTANT_EXPIRY_LEDGERS, checkDistantExpiryFlag } from './risks.js';
-import { createSorobanRpcClient } from './rpc.js';
+import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   BalanceDelta,
@@ -256,32 +256,46 @@ function detectUpgradeFromStateChange(
   return null;
 }
 
+type DynamicSacStatus = 'verified_sac' | 'confirmed_non_sac' | 'unresolved';
+
 function extractBalanceDeltaFromStateChange(
   sc: RawSimulateStateChange,
   beforeParsed: ParsedLedgerEntryData,
   afterParsed: ParsedLedgerEntryData,
   networkPassphrase: string,
-  verifiedSacSet: ReadonlySet<string>,
+  sacStatusByContract: ReadonlyMap<string, DynamicSacStatus>,
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>,
-): { delta?: BalanceDelta; malformed?: string } {
+): { delta?: BalanceDelta; malformed?: string; unresolvedSac?: string } {
   // H6: Reject malformed XDR on either side; never silently substitute 0!
   if (beforeParsed.state === 'malformed' || afterParsed.state === 'malformed') {
     return {
-      malformed: `Malformed LedgerEntry XDR in stateChange (type=${sc.type}).`,
+      malformed: `Malformed LedgerEntry XDR in stateChange (type=${String(sc.type)}).`,
     };
   }
 
-  // H6: Enforce before/after presence consistency with change type
-  if (sc.type === 'updated' && (beforeParsed.state !== 'ok' || afterParsed.state !== 'ok')) {
+  // H6: Exhaustive change-type state machine
+  if (sc.type === 'created') {
+    if (beforeParsed.state !== 'absent' || afterParsed.state !== 'ok') {
+      return {
+        malformed: 'StateChange of type "created" must have absent before and valid after LedgerEntry.',
+      };
+    }
+  } else if (sc.type === 'updated') {
+    if (beforeParsed.state !== 'ok' || afterParsed.state !== 'ok') {
+      return {
+        malformed: 'StateChange of type "updated" is missing before or after LedgerEntry.',
+      };
+    }
+  } else if (sc.type === 'deleted') {
+    if (beforeParsed.state !== 'ok' || afterParsed.state !== 'absent') {
+      return {
+        malformed: 'StateChange of type "deleted" must have valid before and absent after LedgerEntry.',
+      };
+    }
+  } else {
     return {
-      malformed: 'StateChange of type "updated" is missing before or after LedgerEntry.',
+      malformed: `Unknown stateChange type "${String(sc.type)}".`,
     };
-  }
-  if (sc.type === 'created' && afterParsed.state !== 'ok') {
-    return { malformed: 'StateChange of type "created" is missing after LedgerEntry.' };
-  }
-  if (sc.type === 'deleted' && beforeParsed.state !== 'ok') {
-    return { malformed: 'StateChange of type "deleted" is missing before LedgerEntry.' };
   }
 
   const beforeData = beforeParsed.state === 'ok' ? beforeParsed.data : null;
@@ -371,10 +385,16 @@ function extractBalanceDeltaFromStateChange(
     if (!cid) return {};
 
     const sacMeta = resolveVerifiedSacAsset(cid, networkPassphrase, extraSacAssets);
-    const isVerifiedSac = Boolean(sacMeta || verifiedSacSet.has(cid));
-    if (!isVerifiedSac) {
-      // M3: Never classify arbitrary custom contract storage as sac_balance
+    const dynamicStatus = sacMeta ? 'verified_sac' : sacStatusByContract.get(cid) ?? 'unresolved';
+    if (dynamicStatus === 'confirmed_non_sac') {
+      // M3: Confirmed non-SAC custom contract storage; skip cleanly
       return {};
+    }
+    if (dynamicStatus !== 'verified_sac') {
+      // M3: Unresolved dynamic SAC lookup must NOT be silently dropped; withhold verified
+      return {
+        unresolvedSac: `Could not confirm whether Balance(Address) storage on ${cid} belongs to a Stellar Asset Contract.`,
+      };
     }
 
     // H6: Reject non-canonical balance value on either side of a verified SAC update
@@ -583,7 +603,7 @@ function walkDecodedAuthInvocation(
 
 /**
  * M3: Resolves unknown candidate contract IDs via a single batched `getLedgerEntries` call
- * to check if their executable is `contractExecutableStellarAsset`.
+ * into 3 explicit states: `verified_sac`, `confirmed_non_sac`, or `unresolved`.
  */
 async function resolveDynamicSacContractIds(
   candidateIds: Set<string>,
@@ -591,11 +611,13 @@ async function resolveDynamicSacContractIds(
   networkPassphrase: string,
   extraSacAssets: Array<{ code: string; issuer?: string; isNative?: boolean }> | undefined,
   client: SorobanRpcClient,
-): Promise<void> {
+): Promise<Map<string, DynamicSacStatus>> {
+  const statusMap = new Map<string, DynamicSacStatus>();
   const toQuery: Array<{ contractId: string; key: xdr.LedgerKey; b64: string }> = [];
+
   for (const cid of candidateIds) {
-    if (alreadyVerified.has(cid)) continue;
-    if (resolveVerifiedSacAsset(cid, networkPassphrase, extraSacAssets)) {
+    if (alreadyVerified.has(cid) || resolveVerifiedSacAsset(cid, networkPassphrase, extraSacAssets)) {
+      statusMap.set(cid, 'verified_sac');
       alreadyVerified.add(cid);
       continue;
     }
@@ -603,36 +625,49 @@ async function resolveDynamicSacContractIds(
       const key = buildContractInstanceLedgerKey(cid);
       toQuery.push({ contractId: cid, key, b64: key.toXdr('base64') });
     } catch {
-      // Ignore invalid contract IDs
+      statusMap.set(cid, 'unresolved');
     }
   }
-  if (toQuery.length === 0) return;
+  if (toQuery.length === 0) return statusMap;
 
   try {
     const resp = await client.getLedgerEntries(toQuery.map((q) => q.key));
     for (const q of toQuery) {
       const raw = resp.byKey.get(q.b64);
-      if (!raw) continue;
+      if (!raw) {
+        statusMap.set(q.contractId, 'unresolved');
+        continue;
+      }
       try {
         const entry = xdr.LedgerEntryData.fromXdr(raw.xdr, 'base64');
-        // M3: Enforce strict ContractInstance identity + persistent durability before trusting SAC executable
+        // M3: Enforce strict ContractInstance identity + persistent durability
         if (
           entry.type === 'contractData' &&
           scAddressToStrKey(entry.contractData.contract) === q.contractId &&
           entry.contractData.key.type === 'scvLedgerKeyContractInstance' &&
           entry.contractData.durability === xdr.ContractDataDurability.persistent &&
-          entry.contractData.val.type === 'scvContractInstance' &&
-          entry.contractData.val.instance.executable.type === 'contractExecutableStellarAsset'
+          entry.contractData.val.type === 'scvContractInstance'
         ) {
-          alreadyVerified.add(q.contractId);
+          const execType = entry.contractData.val.instance.executable.type;
+          if (execType === 'contractExecutableStellarAsset') {
+            statusMap.set(q.contractId, 'verified_sac');
+            alreadyVerified.add(q.contractId);
+          } else {
+            statusMap.set(q.contractId, 'confirmed_non_sac');
+          }
+        } else {
+          statusMap.set(q.contractId, 'unresolved');
         }
       } catch {
-        // Ignore malformed lookup
+        statusMap.set(q.contractId, 'unresolved');
       }
     }
   } catch {
-    // Non-fatal: fail closed (do not add to verified SAC set)
+    for (const q of toQuery) {
+      statusMap.set(q.contractId, 'unresolved');
+    }
   }
+  return statusMap;
 }
 
 /**
@@ -728,7 +763,8 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     options.rpcClient ?? createSorobanRpcClient({ rpcUrl, networkPassphrase, fetchFn });
 
   const sim = await client.simulateTransaction(txXdr, { authMode: selectedAuthMode });
-  const latestLedger = sim.latestLedger ?? 0;
+  const latestLedgerValid = isValidPositiveLedger(sim.latestLedger);
+  const latestLedger = latestLedgerValid ? sim.latestLedger : 0;
 
   // H4: Always inspect original transaction auth entries & expiration ledgers independently
   const refLedger = currentLedger ?? (latestLedger > 0 ? latestLedger : undefined);
@@ -790,8 +826,17 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   }
 
   let malformedEvidence = false;
+  let unresolvedSacEvidence = false;
   let upgradeDetected = false;
   const verifiedSacSet = new Set(verifiedSacContractIds);
+
+  if (!latestLedgerValid) {
+    warnings.push({
+      code: 'INVALID_SIMULATION_LEDGER',
+      severity: 'MEDIUM',
+      message: `Simulation returned invalid latestLedger (${String(sim.latestLedger)}).`,
+    });
+  }
 
   // 1. Check restorePreamble
   if (sim.restorePreamble) {
@@ -842,7 +887,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     }
   }
 
-  await resolveDynamicSacContractIds(
+  const sacStatusByContract = await resolveDynamicSacContractIds(
     candidateSacContracts,
     verifiedSacSet,
     networkPassphrase,
@@ -879,7 +924,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       before,
       after,
       networkPassphrase,
-      verifiedSacSet,
+      sacStatusByContract,
       extraSacAssets,
     );
     if (res.malformed) {
@@ -889,63 +934,136 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
         severity: 'HIGH',
         message: res.malformed,
       });
+    } else if (res.unresolvedSac) {
+      unresolvedSacEvidence = true;
+      warnings.push({
+        code: 'UNRESOLVED_SAC_EVIDENCE',
+        severity: 'MEDIUM',
+        message: res.unresolvedSac,
+      });
     } else if (res.delta) {
       stateChanges.push(res.delta);
     }
   }
 
-  // 3. Recursively walk results[0].auth[*] (and preserve original tx auth nodes when in enforce mode)
+  // 3. H3: Strictly validate sim.results container before walking results[0].auth[*]
   const authTree: SimulatedAuthNode[] = [];
-  const rawAuthList = sim.results?.[0]?.auth ?? [];
+  let hasExecutionResults = false;
 
-  for (const authB64 of rawAuthList) {
-    let authEntry: xdr.SorobanAuthorizationEntry;
-    try {
-      authEntry = xdr.SorobanAuthorizationEntry.fromXdr(authB64, 'base64');
-    } catch {
-      // H6: Malformed auth entry MUST fail closed!
+  if (sim.results !== undefined) {
+    if (!Array.isArray(sim.results)) {
       malformedEvidence = true;
       warnings.push({
         code: 'MALFORMED_SIMULATION_XDR',
         severity: 'HIGH',
-        message: 'Failed to decode SorobanAuthorizationEntry XDR from simulation results.',
+        message: 'Simulation results must be an array.',
       });
-      continue;
-    }
-
-    const creds = authEntry.credentials;
-    let sigExpLedger: number | undefined;
-    if (creds.type === 'sorobanCredentialsAddress') {
-      sigExpLedger = creds.address.signatureExpirationLedger;
-    } else if (creds.type === 'sorobanCredentialsAddressV2') {
-      sigExpLedger = creds.addressV2.signatureExpirationLedger;
-    } else if (creds.type === 'sorobanCredentialsAddressWithDelegates') {
-      sigExpLedger = creds.addressWithDelegates.addressCredentials.signatureExpirationLedger;
-    }
-
-    if (sigExpLedger !== undefined && refLedger !== undefined) {
-      const distFlag = checkDistantExpiryFlag(sigExpLedger, refLedger, distantExpiryLedgers, {
-        source: 'credentials',
-      });
-      if (distFlag) {
+    } else if (sim.results.length !== 1) {
+      if (sim.results.length > 1) {
+        malformedEvidence = true;
         warnings.push({
-          code: distFlag.code,
-          severity: distFlag.severity,
-          message: distFlag.message,
-          details: distFlag.details,
+          code: 'MALFORMED_SIMULATION_XDR',
+          severity: 'HIGH',
+          message: `Expected exactly 1 simulation result entry, got ${sim.results.length}.`,
         });
       }
-    }
+    } else {
+      const firstResult = sim.results[0];
+      if (!firstResult || typeof firstResult !== 'object') {
+        malformedEvidence = true;
+        warnings.push({
+          code: 'MALFORMED_SIMULATION_XDR',
+          severity: 'HIGH',
+          message: 'Simulation results[0] is not an object.',
+        });
+      } else {
+        const rawAuth = firstResult.auth;
+        let authListValid = false;
+        if (rawAuth === undefined) {
+          authListValid = false;
+        } else if (!Array.isArray(rawAuth) || !rawAuth.every((a) => typeof a === 'string')) {
+          malformedEvidence = true;
+          warnings.push({
+            code: 'MALFORMED_SIMULATION_XDR',
+            severity: 'HIGH',
+            message: 'Simulation results[0].auth must be an array of base64 strings.',
+          });
+        } else {
+          authListValid = true;
+          for (const authB64 of rawAuth) {
+            let authEntry: xdr.SorobanAuthorizationEntry;
+            try {
+              authEntry = xdr.SorobanAuthorizationEntry.fromXdr(authB64, 'base64');
+            } catch {
+              malformedEvidence = true;
+              warnings.push({
+                code: 'MALFORMED_SIMULATION_XDR',
+                severity: 'HIGH',
+                message: 'Failed to decode SorobanAuthorizationEntry XDR from simulation results.',
+              });
+              continue;
+            }
 
-    authTree.push(
-      walkAuthorizedInvocation(
-        authEntry.rootInvocation,
-        0,
-        declaredCalls,
-        unexpectedCalls,
-        warnings,
-      ),
-    );
+            const creds = authEntry.credentials;
+            let sigExpLedger: number | undefined;
+            if (creds.type === 'sorobanCredentialsAddress') {
+              sigExpLedger = creds.address.signatureExpirationLedger;
+            } else if (creds.type === 'sorobanCredentialsAddressV2') {
+              sigExpLedger = creds.addressV2.signatureExpirationLedger;
+            } else if (creds.type === 'sorobanCredentialsAddressWithDelegates') {
+              sigExpLedger =
+                creds.addressWithDelegates.addressCredentials.signatureExpirationLedger;
+            }
+
+            if (sigExpLedger !== undefined && refLedger !== undefined) {
+              const distFlag = checkDistantExpiryFlag(
+                sigExpLedger,
+                refLedger,
+                distantExpiryLedgers,
+                { source: 'credentials' },
+              );
+              if (distFlag) {
+                warnings.push({
+                  code: distFlag.code,
+                  severity: distFlag.severity,
+                  message: distFlag.message,
+                  details: distFlag.details,
+                });
+              }
+            }
+
+            authTree.push(
+              walkAuthorizedInvocation(
+                authEntry.rootInvocation,
+                0,
+                declaredCalls,
+                unexpectedCalls,
+                warnings,
+              ),
+            );
+          }
+        }
+
+        if (
+          latestLedgerValid &&
+          authListValid &&
+          typeof firstResult.xdr === 'string' &&
+          firstResult.xdr.length > 0
+        ) {
+          try {
+            xdr.ScVal.fromXdr(firstResult.xdr, 'base64');
+            hasExecutionResults = true;
+          } catch {
+            malformedEvidence = true;
+            warnings.push({
+              code: 'MALFORMED_SIMULATION_XDR',
+              severity: 'HIGH',
+              message: 'Simulation results[0].xdr is not a valid ScVal.',
+            });
+          }
+        }
+      }
+    }
   }
 
   if (authTree.length === 0 && originalAuthNodes.length > 0) {
@@ -1054,29 +1172,6 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
-  // H3: Require a structurally valid invocation result: decodable return ScVal, valid auth array, positive ledger
-  let hasExecutionResults = false;
-  const firstResult = sim.results?.[0];
-  if (
-    latestLedger > 0 &&
-    firstResult &&
-    typeof firstResult.xdr === 'string' &&
-    firstResult.xdr.length > 0 &&
-    Array.isArray(firstResult.auth)
-  ) {
-    try {
-      xdr.ScVal.fromXdr(firstResult.xdr, 'base64');
-      hasExecutionResults = true;
-    } catch {
-      malformedEvidence = true;
-      warnings.push({
-        code: 'MALFORMED_SIMULATION_XDR',
-        severity: 'HIGH',
-        message: 'Simulation results[0].xdr is not a valid ScVal.',
-      });
-    }
-  }
-
   return {
     ok: !malformedEvidence,
     latestLedger,
@@ -1089,6 +1184,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     unexpectedCalls,
     warnings,
     malformedEvidence,
+    unresolvedSacEvidence,
     upgradeDetected,
     hasExecutionResults,
     error: malformedEvidence ? 'Malformed XDR detected in simulation response.' : undefined,

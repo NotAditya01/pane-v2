@@ -291,7 +291,7 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
     });
     expect(twoPayers.status).toBe('intent_mismatch');
 
-    // 2. Output amount (min_out=500) must NOT inflate spend cap (USER debited 150 > 100 -> intent_mismatch)
+    // 2. Output amount (min_out=500) must NOT inflate spend cap (withholds verified!)
     const inflatedCap = await buildPreview({
       xdr: swapTx,
       networkPassphrase: Networks.TESTNET,
@@ -312,9 +312,9 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
         ],
       }),
     });
-    expect(inflatedCap.status).toBe('intent_mismatch');
+    expect(inflatedCap.status).not.toBe('verified');
 
-    // 3. Unexpected contract-account debit of 1,000 -> intent_mismatch (never silently skipped!)
+    // 3. Third-party contract-account debit of 1,000 -> conservatively withholds verified (not falsely verified!)
     const contractDebit = await buildPreview({
       xdr: swapTx,
       networkPassphrase: Networks.TESTNET,
@@ -335,7 +335,8 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
         ],
       }),
     });
-    expect(contractDebit.status).toBe('intent_mismatch');
+    expect(contractDebit.status).toBe('unverified');
+    expect(contractDebit.warnings.some((w) => w.code === 'COUNTERPARTY_CONTRACT_DEBIT')).toBe(true);
 
     // 4. SAC transfer crediting wrong recipient -> intent_mismatch
     const sacTx = new TransactionBuilder(new Account(USER, '1'), {

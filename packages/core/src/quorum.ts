@@ -1,6 +1,6 @@
 import { Address, xdr } from '@stellar/stellar-sdk';
 import { hexToBytes } from './bytes.js';
-import { createSorobanRpcClient } from './rpc.js';
+import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
 import { decodeAttestationScVal } from './soroban-attestation.js';
 import type {
   CheckQuorumOptions,
@@ -117,6 +117,10 @@ function decodeContractDataValStrict(
     if (data.contractData.key.toXdr('base64') !== expectedKey.contractData.key.toXdr('base64')) {
       return { state: 'malformed' };
     }
+    // H6: Enforce exact durability match (reject temporary entries under a persistent registry key)
+    if (data.contractData.durability !== expectedKey.contractData.durability) {
+      return { state: 'malformed' };
+    }
     return { state: 'ok', val: data.contractData.val };
   } catch {
     return { state: 'malformed' };
@@ -203,6 +207,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
   const stateByCurator = new Map<string, CuratorRawState>();
   let latestLedger = 0;
   let minLedger = 0;
+  let hasInvalidLedger = false;
 
   async function fetchBatchForCurators(batch: string[]): Promise<void> {
     const toFetch = batch.filter((c) => !stateByCurator.has(c));
@@ -242,13 +247,22 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
     }
 
     const resp = await client.getLedgerEntries(keys);
-    const respMax = resp.latestLedger;
-    const respMin = resp.minLedger ?? resp.latestLedger;
-    if (respMax > latestLedger) {
-      latestLedger = respMax;
-    }
-    if (respMin > 0 && (minLedger === 0 || respMin < minLedger)) {
-      minLedger = respMin;
+    const respMax = isValidPositiveLedger(resp.latestLedger) ? resp.latestLedger : 0;
+    const respMin =
+      resp.minLedger !== undefined
+        ? isValidPositiveLedger(resp.minLedger)
+          ? resp.minLedger
+          : 0
+        : respMax;
+    if (!isValidPositiveLedger(respMax) || !isValidPositiveLedger(respMin)) {
+      hasInvalidLedger = true;
+    } else {
+      if (respMax > latestLedger) {
+        latestLedger = respMax;
+      }
+      if (minLedger === 0 || respMin < minLedger) {
+        minLedger = respMin;
+      }
     }
 
     for (const curator of toFetch) {
@@ -541,7 +555,9 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
     };
   }
 
-  if (hasMalformedOrIndeterminate) {
+  const finalMinLedger = hasInvalidLedger ? 0 : minLedger || undefined;
+
+  if (hasMalformedOrIndeterminate || hasInvalidLedger) {
     return {
       status: 'unverified',
       threshold,
@@ -550,7 +566,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       expectedSha256,
       votes,
       latestLedger: latestLedger || undefined,
-      minLedger: minLedger || undefined,
+      minLedger: finalMinLedger,
       indeterminate: true,
     };
   }
@@ -565,7 +581,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       actualSha256: expectedSha256,
       votes,
       latestLedger: latestLedger || undefined,
-      minLedger: minLedger || undefined,
+      minLedger: finalMinLedger,
     };
   }
 
@@ -577,6 +593,6 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
     expectedSha256,
     votes,
     latestLedger: latestLedger || undefined,
-    minLedger: minLedger || undefined,
+    minLedger: finalMinLedger,
   };
 }

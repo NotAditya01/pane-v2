@@ -10,7 +10,7 @@ import {
 } from './format.js';
 import { checkQuorum } from './quorum.js';
 import { resolveContractExecutable } from './resolver.js';
-import { createSorobanRpcClient } from './rpc.js';
+import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
 import {
   SAC_BUILTIN_FUNCTIONS,
   SAC_POSITIONAL_SPECS,
@@ -25,7 +25,6 @@ import type {
   DecodedRawArg,
   DecodedXdrPayload,
   DescriptorDocument,
-  FieldDescriptor,
   FormattedIntentSummary,
   FunctionDescriptor,
   PanePreview,
@@ -36,6 +35,7 @@ import type {
   SimulateDiffResult,
   TokenMetadata,
   VerifyManifestResult,
+  VerifyManifestStatus,
 } from './types.js';
 import { validateDescriptor } from './validator.js';
 import { verifyManifest } from './verify-manifest.js';
@@ -60,14 +60,19 @@ export interface FormatIntentOptions {
   extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
 }
 
-const OUTPUT_AMOUNT_FIELD_RE =
-  /(?:^|_)(?:out|min_out|out_min|amount_out|expected_out|min_received|min_return|received|receive|output)(?:$|_)/i;
-const OUTPUT_AMOUNT_LABEL_RE =
-  /\b(?:min(?:imum)?\s*(?:out|received|return)|expected\s*out|receive(?:d)?|output)\b/i;
+const VERIFY_STATUS_RANK: Readonly<Record<VerifyManifestStatus, number>> = {
+  revoked: 5,
+  mismatch: 4,
+  stale: 3,
+  unverified: 2,
+  verified: 1,
+};
 
-function isOutputOrInformationalAmountField(field: FieldDescriptor): boolean {
-  const pathJoined = field.path.map(String).join('_');
-  return OUTPUT_AMOUNT_FIELD_RE.test(pathJoined) || OUTPUT_AMOUNT_LABEL_RE.test(field.label);
+function combineVerifyStatus(
+  a: VerifyManifestStatus,
+  b: VerifyManifestStatus,
+): VerifyManifestStatus {
+  return VERIFY_STATUS_RANK[a] >= VERIFY_STATUS_RANK[b] ? a : b;
 }
 
 function normalizeRecipientAddress(addr: string): string {
@@ -442,13 +447,15 @@ function normalizeDeltaAssetId(sc: BalanceDelta, networkPassphrase: string): str
 }
 
 /**
- * H2: Aggregate, payer-bound spending & recipient reconciliation:
- *  - Binds expected spending to ONE specific payer (strictly `fnDescriptor.auth`; withholds
- *    `verified` if spending authority cannot be established).
- *  - Separates spending fields from expected output / informational amounts.
- *  - Aggregates ALL debits per `(payer, normalizedAsset)` BEFORE comparing against declared bounds.
- *  - Flags unexpected contract-account debits (never silently skips `C...` debits).
- *  - Reconciles recipients for built-in SAC `transfer` calls.
+ * H2: Explicit spending & SAC transfer reconciliation (no heuristic regexes):
+ *  - Built-in SAC `transfer(from, to, amount)`: reconciles BOTH expected payer debit AND expected
+ *    destination credit amounts (handling self-transfer `from === to` and `amount === 0n` cleanly).
+ *  - Custom descriptors: uses explicit `field.role === 'spend'` (or a single unambiguous `amount`
+ *    field); if multiple `amount` fields exist without explicit roles, withholds `verified` as
+ *    ambiguous (`unreconciled = true`) instead of summing informational fields into the spend cap.
+ *  - Aggregates all debits per `(account, normalizedAsset)` before checking bounds.
+ *  - Flags unauthorized user (`G...`) debits as `intent_mismatch`, and conservatively withholds
+ *    `verified` (`unreconciled = true`) on ambiguous third-party contract (`C...`) pool outflows.
  */
 function reconcileSpendingIntent(params: {
   stateChanges: BalanceDelta[];
@@ -475,6 +482,152 @@ function reconcileSpendingIntent(params: {
 
   const debits = stateChanges.filter((sc) => sc.delta < 0n);
   const credits = stateChanges.filter((sc) => sc.delta > 0n);
+
+  // Built-in SAC `transfer(from, to, amount)` full debit + credit reconciliation (even when debits is empty!)
+  if (isSac && functionName === 'transfer' && contractId && fnSpec && rawArgs.length === fnSpec.inputs.length) {
+    const scVals = rawArgs.map((a) => a.scVal);
+    const fromExt = extractValueAtPath(['from'], scVals, fnSpec.inputs, structs, false);
+    const toExt = extractValueAtPath(['to'], scVals, fnSpec.inputs, structs, false);
+    const amtExt = extractValueAtPath(['amount'], scVals, fnSpec.inputs, structs, false);
+
+    if (
+      fromExt.status !== 'ok' ||
+      fromExt.value.type !== 'scvAddress' ||
+      toExt.status !== 'ok' ||
+      toExt.value.type !== 'scvAddress' ||
+      amtExt.status !== 'ok'
+    ) {
+      return {
+        warnings: [
+          {
+            code: 'INTENT_UNRECONCILED_SPENDING',
+            severity: 'HIGH',
+            message: 'Could not extract from/to/amount arguments for SAC transfer reconciliation.',
+          },
+        ],
+        intentMismatch: false,
+        unreconciled: true,
+      };
+    }
+
+    const expectedFrom = normalizeRecipientAddress(scAddressToAuthorizerBase(fromExt.value.address));
+    const expectedTo = normalizeRecipientAddress(scAddressToStrKey(toExt.value.address));
+    const expectedAmount = scValToBigIntSafe(amtExt.value);
+    if (expectedAmount === null || expectedAmount < 0n) {
+      return {
+        warnings: [
+          {
+            code: 'INTENT_MISMATCH',
+            severity: 'HIGH',
+            message: 'SAC transfer amount is negative or non-integer.',
+          },
+        ],
+        intentMismatch: true,
+        unreconciled: false,
+      };
+    }
+
+    const warnings: PaneWarning[] = [];
+    let intentMismatch = false;
+    let unreconciled = false;
+
+    // Any debit on a DIFFERENT asset is an unexpected asset drain
+    for (const d of debits) {
+      if (normalizeDeltaAssetId(d, networkPassphrase) !== contractId) {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC transfer unexpectedly debited unrelated asset ${d.asset}.`,
+        });
+      }
+    }
+
+    const assetDebits = debits.filter(
+      (d) => normalizeDeltaAssetId(d, networkPassphrase) === contractId,
+    );
+    const assetCredits = credits.filter(
+      (c) => normalizeDeltaAssetId(c, networkPassphrase) === contractId,
+    );
+
+    let fromDebitTotal = 0n;
+    for (const d of assetDebits) {
+      const acct = normalizeRecipientAddress(d.account);
+      if (acct !== expectedFrom) {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC transfer debited unexpected account ${d.account} (expected ${expectedFrom}).`,
+        });
+      } else {
+        fromDebitTotal += -d.delta;
+      }
+    }
+
+    let toCreditTotal = 0n;
+    for (const c of assetCredits) {
+      const acct = normalizeRecipientAddress(c.account);
+      if (acct !== expectedTo) {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC transfer credited unexpected recipient ${c.account} instead of declared recipient ${expectedTo}.`,
+        });
+      } else {
+        toCreditTotal += c.delta;
+      }
+    }
+
+    if (expectedAmount === 0n || expectedFrom === expectedTo) {
+      if (fromDebitTotal > 0n || toCreditTotal > 0n) {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC ${expectedAmount === 0n ? 'zero-value' : 'self'} transfer produced unexpected net balance movement.`,
+        });
+      }
+      return { warnings, intentMismatch, unreconciled };
+    }
+
+    // Standard non-zero transfer where from !== to:
+    if (fromDebitTotal > expectedAmount) {
+      intentMismatch = true;
+      warnings.push({
+        code: 'INTENT_MISMATCH',
+        severity: 'HIGH',
+        message: `SAC transfer debited ${fromDebitTotal.toString(10)} exceeding declared amount ${expectedAmount.toString(10)}.`,
+      });
+    } else if (fromDebitTotal === 0n && toCreditTotal === 0n) {
+      unreconciled = true;
+      warnings.push({
+        code: 'INTENT_UNRECONCILED_SPENDING',
+        severity: 'MEDIUM',
+        message: `SAC transfer of ${expectedAmount.toString(10)} produced no balance delta evidence in simulation.`,
+      });
+    } else if (fromDebitTotal !== expectedAmount) {
+      intentMismatch = true;
+      warnings.push({
+        code: 'INTENT_MISMATCH',
+        severity: 'HIGH',
+        message: `SAC transfer payer debit ${fromDebitTotal.toString(10)} does not match declared amount ${expectedAmount.toString(10)}.`,
+      });
+    }
+
+    if (toCreditTotal !== expectedAmount && (fromDebitTotal > 0n || toCreditTotal > 0n)) {
+      intentMismatch = true;
+      warnings.push({
+        code: 'INTENT_MISMATCH',
+        severity: 'HIGH',
+        message: `SAC transfer recipient credit ${toCreditTotal.toString(10)} does not match declared amount ${expectedAmount.toString(10)}.`,
+      });
+    }
+
+    return { warnings, intentMismatch, unreconciled };
+  }
+
   if (debits.length === 0) {
     return { warnings: [], intentMismatch: false, unreconciled: false };
   }
@@ -539,15 +692,39 @@ function reconcileSpendingIntent(params: {
     };
   }
 
-  // H2: Build expected max spend per normalized asset, EXCLUDING output / informational amounts
+  // H2: Explicit spending semantics (NO heuristic regexes!)
+  const amountFields = (fnDescriptor.fields ?? []).filter((f) => f.format === 'amount');
+  if (amountFields.length === 0) {
+    return {
+      warnings: [
+        {
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `Simulation debited ${debits.length} balance(s), but descriptor for "${functionName ?? ''}" declares no spending amount fields.`,
+        },
+      ],
+      intentMismatch: true,
+      unreconciled: false,
+    };
+  }
+
+  const hasExplicitRoles = amountFields.some((f) => f.role !== undefined);
+  let spendingFields = hasExplicitRoles
+    ? amountFields.filter((f) => f.role === 'spend')
+    : amountFields.length === 1
+      ? amountFields
+      : [];
+
+  let ambiguousSpend = false;
+  if (!hasExplicitRoles && amountFields.length > 1) {
+    // Multiple amount fields without explicit `role` -> do NOT sum informational fields into spend cap;
+    // withhold `verified` as ambiguous/unreconciled!
+    ambiguousSpend = true;
+    spendingFields = [];
+  }
+
   const expectedSpendByAsset = new Map<string, bigint>();
-  let hasSpendingAmountField = false;
-
-  for (const field of fnDescriptor.fields ?? []) {
-    if (field.format !== 'amount') continue;
-    if (isOutputOrInformationalAmountField(field)) continue;
-
-    hasSpendingAmountField = true;
+  for (const field of spendingFields) {
     const ext = extractValueAtPath(field.path, scVals, fnSpec.inputs, structs, true);
     if (ext.status !== 'ok') continue;
     const amount = scValToBigIntSafe(ext.value);
@@ -566,25 +743,20 @@ function reconcileSpendingIntent(params: {
     expectedSpendByAsset.set(tokenContractId, prev + amount);
   }
 
-  if (!hasSpendingAmountField) {
-    return {
-      warnings: [
-        {
-          code: 'INTENT_MISMATCH',
-          severity: 'HIGH',
-          message: `Simulation debited ${debits.length} balance(s), but descriptor for "${functionName ?? ''}" declares no spending amount fields.`,
-        },
-      ],
-      intentMismatch: true,
-      unreconciled: false,
-    };
-  }
-
   const warnings: PaneWarning[] = [];
   let intentMismatch = false;
+  let unreconciled = false;
+
+  if (ambiguousSpend) {
+    unreconciled = true;
+    warnings.push({
+      code: 'INTENT_UNRECONCILED_SPENDING',
+      severity: 'MEDIUM',
+      message: `Descriptor for "${functionName ?? ''}" has ${amountFields.length} amount fields without explicit spending roles; withholding verified status.`,
+    });
+  }
 
   // H2: Aggregate ALL debits per (account, normalizedAsset) BEFORE comparing limits
-  // Never silently skip contract-account (`C...`) debits!
   const aggregatedDebits = new Map<
     string,
     { account: string; assetKey: string; assetLabel: string; totalOutflow: bigint }
@@ -609,18 +781,38 @@ function reconcileSpendingIntent(params: {
 
   for (const agg of aggregatedDebits.values()) {
     if (agg.account !== expectedPayer) {
-      intentMismatch = true;
-      warnings.push({
-        code: 'INTENT_MISMATCH',
-        severity: 'HIGH',
-        message: `Unexpected payer ${agg.account} debited ${agg.totalOutflow.toString(10)} of ${agg.assetLabel} (expected payer ${expectedPayer}).`,
-        details: {
-          account: agg.account,
-          expectedPayer,
-          asset: agg.assetLabel,
-          outflow: agg.totalOutflow.toString(10),
-        },
-      });
+      // H2: Distinguish unauthorized user account (`G...`) debits from ambiguous third-party contract (`C...`) pool outflows
+      if (!isSac && agg.account.startsWith('C')) {
+        unreconciled = true;
+        warnings.push({
+          code: 'COUNTERPARTY_CONTRACT_DEBIT',
+          severity: 'MEDIUM',
+          message: `Third-party contract ${agg.account} debited ${agg.totalOutflow.toString(10)} of ${agg.assetLabel}; withholding verified status.`,
+          details: {
+            account: agg.account,
+            expectedPayer,
+            asset: agg.assetLabel,
+            outflow: agg.totalOutflow.toString(10),
+          },
+        });
+      } else {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `Unexpected payer ${agg.account} debited ${agg.totalOutflow.toString(10)} of ${agg.assetLabel} (expected payer ${expectedPayer}).`,
+          details: {
+            account: agg.account,
+            expectedPayer,
+            asset: agg.assetLabel,
+            outflow: agg.totalOutflow.toString(10),
+          },
+        });
+      }
+      continue;
+    }
+
+    if (ambiguousSpend) {
       continue;
     }
 
@@ -656,33 +848,7 @@ function reconcileSpendingIntent(params: {
     }
   }
 
-  // H2: Reconcile explicit destination semantics for SAC `transfer(from, to, amount)`
-  if (isSac && functionName === 'transfer' && contractId) {
-    const toExt = extractValueAtPath(['to'], scVals, fnSpec.inputs, structs, false);
-    if (toExt.status === 'ok' && toExt.value.type === 'scvAddress') {
-      const expectedRecipient = normalizeRecipientAddress(scAddressToStrKey(toExt.value.address));
-      const assetCredits = credits.filter(
-        (c) => normalizeDeltaAssetId(c, networkPassphrase) === contractId,
-      );
-      for (const credit of assetCredits) {
-        if (normalizeRecipientAddress(credit.account) !== expectedRecipient) {
-          intentMismatch = true;
-          warnings.push({
-            code: 'INTENT_MISMATCH',
-            severity: 'HIGH',
-            message: `SAC transfer credited unexpected recipient ${credit.account} instead of declared recipient ${expectedRecipient}.`,
-            details: {
-              actualRecipient: credit.account,
-              expectedRecipient,
-              amount: credit.delta.toString(10),
-            },
-          });
-        }
-      }
-    }
-  }
-
-  return { warnings, intentMismatch, unreconciled: false };
+  return { warnings, intentMismatch, unreconciled };
 }
 
 /**
@@ -838,11 +1004,40 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     warnings.push(...simulation.warnings);
   }
 
+  // H8: Preserve initial verification status separately for strict monotonic precedence
+  const initialVerificationStatus = verification?.status;
+
   // H9: Snapshot freshness & ledger monotonicity check across verification & simulation
   let postSimQuorumStatus = verification?.quorumReport?.status;
+  let ledgerProvenanceValid = true;
+
+  if (!isVerifiedSac && resolvedContract) {
+    if (
+      !isValidPositiveLedger(resolvedContract.minLedger) ||
+      !isValidPositiveLedger(resolvedContract.latestLedger)
+    ) {
+      ledgerProvenanceValid = false;
+    }
+  }
+  if (verification) {
+    if (
+      !isValidPositiveLedger(verification.minLedger) ||
+      !isValidPositiveLedger(verification.latestLedger)
+    ) {
+      ledgerProvenanceValid = false;
+    }
+    if (
+      verification.quorumReport &&
+      (!isValidPositiveLedger(verification.quorumReport.minLedger) ||
+        !isValidPositiveLedger(verification.quorumReport.latestLedger))
+    ) {
+      ledgerProvenanceValid = false;
+    }
+  }
+
   if (
     simulation &&
-    simulation.latestLedger > 0 &&
+    isValidPositiveLedger(simulation.latestLedger) &&
     primaryContractId &&
     !isVerifiedSac &&
     authoritativeWasmHash
@@ -852,7 +1047,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
       resolvedContract?.latestLedger,
       verification?.minLedger,
       verification?.latestLedger,
-    ].filter((n): n is number => typeof n === 'number' && n > 0);
+    ].filter((n): n is number => isValidPositiveLedger(n));
 
     const preMinLedger = preLedgers.length > 0 ? Math.min(...preLedgers) : 0;
     const preMaxLedger = preLedgers.length > 0 ? Math.max(...preLedgers) : 0;
@@ -874,7 +1069,11 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
           expectedWasmHash: authoritativeWasmHash,
           extraSacAssets,
         });
-        const execRecheckMin = recheckExec.minLedger ?? recheckExec.latestLedger ?? 0;
+        const execRecheckMin = isValidPositiveLedger(recheckExec.minLedger)
+          ? recheckExec.minLedger
+          : isValidPositiveLedger(recheckExec.latestLedger)
+            ? recheckExec.latestLedger
+            : 0;
 
         if (
           recheckExec.stale ||
@@ -905,26 +1104,42 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             networkPassphrase,
             rpcClient: client,
           });
-          const quorumRecheckMin = recheckQuorum.minLedger ?? recheckQuorum.latestLedger ?? 0;
+          const quorumRecheckMin = isValidPositiveLedger(recheckQuorum.minLedger)
+            ? recheckQuorum.minLedger
+            : isValidPositiveLedger(recheckQuorum.latestLedger)
+              ? recheckQuorum.latestLedger
+              : 0;
           postSimQuorumStatus = recheckQuorum.status;
 
-          // H8: Synchronize nested verification status with post-simulation rechecked quorum
+          // H8: Monotonic synchronization — NEVER downgrade a stronger negative status (e.g. revoked -> mismatch/stale)
           if (recheckQuorum.status === 'revoked') {
-            verification = { ...verification, status: 'revoked', quorumReport: recheckQuorum };
+            verification = {
+              ...verification,
+              status: combineVerifyStatus(verification.status, 'revoked'),
+              quorumReport: recheckQuorum,
+            };
             warnings.push({
               code: 'REVOKED_DESCRIPTOR',
               severity: 'HIGH',
               message: `Descriptor was revoked by curator ${recheckQuorum.revokingCurator ?? 'unknown'} before simulation ledger #${simulation.latestLedger}.`,
             });
           } else if (recheckQuorum.status === 'mismatch') {
-            verification = { ...verification, status: 'mismatch', quorumReport: recheckQuorum };
+            verification = {
+              ...verification,
+              status: combineVerifyStatus(verification.status, 'mismatch'),
+              quorumReport: recheckQuorum,
+            };
             warnings.push({
               code: 'DESCRIPTOR_HASH_MISMATCH',
               severity: 'HIGH',
               message: `Post-simulation quorum recheck found digest mismatch from curator ${recheckQuorum.mismatchCurator ?? 'unknown'} (${recheckQuorum.actualSha256 ?? 'unknown'}).`,
             });
           } else if (quorumRecheckMin < simulation.latestLedger) {
-            verification = { ...verification, status: 'stale', quorumReport: recheckQuorum };
+            verification = {
+              ...verification,
+              status: combineVerifyStatus(verification.status, 'stale'),
+              quorumReport: recheckQuorum,
+            };
             snapshotStale = true;
             warnings.push({
               code: 'STALE_ATTESTATION',
@@ -932,10 +1147,18 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
               message: `Post-simulation quorum recheck (ledger #${quorumRecheckMin}) is older than simulation ledger #${simulation.latestLedger}.`,
             });
           } else if (recheckQuorum.status !== 'verified') {
-            verification = { ...verification, status: 'unverified', quorumReport: recheckQuorum };
+            verification = {
+              ...verification,
+              status: combineVerifyStatus(verification.status, 'unverified'),
+              quorumReport: recheckQuorum,
+            };
             snapshotStale = true;
           } else {
-            verification = { ...verification, quorumReport: recheckQuorum };
+            verification = {
+              ...verification,
+              status: combineVerifyStatus(verification.status, 'verified'),
+              quorumReport: recheckQuorum,
+            };
           }
         }
       } catch {
@@ -1010,12 +1233,15 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     }
   }
 
-  // H3: Transaction-level `verified` requires structurally valid, successful simulation
+  // H3 + M3 + H9: Transaction-level `verified` requires structurally valid, successful simulation
+  // with valid positive ledger provenance and no unresolved SAC evidence.
   const simulationSufficientForVerified = Boolean(
     !skipSimulation &&
       simulation &&
       simulation.ok === true &&
+      isValidPositiveLedger(simulation.latestLedger) &&
       !simulation.malformedEvidence &&
+      !simulation.unresolvedSacEvidence &&
       !simulation.offlinePreimage &&
       !simulation.restorePreamble &&
       simulation.hasExecutionResults === true,
@@ -1025,19 +1251,30 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     isVerifiedSac && primaryFunctionName && SAC_BUILTIN_FUNCTIONS[primaryFunctionName],
   );
 
-  // Compute deterministic PaneStatus: revoked > intent_mismatch > stale > verified > unverified
+  // H8: Strict monotonic precedence: revoked > intent_mismatch > stale > unverified > verified
   let status: PaneStatus;
-  if (verification?.status === 'revoked' || postSimQuorumStatus === 'revoked') {
+  if (
+    initialVerificationStatus === 'revoked' ||
+    verification?.status === 'revoked' ||
+    postSimQuorumStatus === 'revoked'
+  ) {
     status = 'revoked';
   } else if (
     intentMismatch ||
+    initialVerificationStatus === 'mismatch' ||
     verification?.status === 'mismatch' ||
     postSimQuorumStatus === 'mismatch'
   ) {
     status = 'intent_mismatch';
-  } else if (snapshotStale || verification?.status === 'stale' || resolvedContract?.stale) {
+  } else if (
+    snapshotStale ||
+    initialVerificationStatus === 'stale' ||
+    verification?.status === 'stale' ||
+    resolvedContract?.stale
+  ) {
     status = 'stale';
   } else if (
+    ledgerProvenanceValid &&
     !unreconciledSpending &&
     simulationSufficientForVerified &&
     ((verification?.status === 'verified' && !verification.quorumReport?.indeterminate) ||

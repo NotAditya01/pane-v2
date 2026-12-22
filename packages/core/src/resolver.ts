@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { Address, xdr } from '@stellar/stellar-sdk';
 import { bytesToHex, hexToBytes, toUint8Array } from './bytes.js';
-import { createSorobanRpcClient } from './rpc.js';
+import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   Cap85BeaconInfo,
@@ -217,8 +217,17 @@ export async function resolveContractExecutable(
 
   const executable = instanceVal.instance.executable;
   const warnings: PaneWarning[] = [];
-  let latestLedger = instanceResp.latestLedger;
-  let minLedger = instanceResp.minLedger ?? instanceResp.latestLedger;
+  const instMax = isValidPositiveLedger(instanceResp.latestLedger)
+    ? instanceResp.latestLedger
+    : 0;
+  const instMin =
+    instanceResp.minLedger !== undefined
+      ? isValidPositiveLedger(instanceResp.minLedger)
+        ? instanceResp.minLedger
+        : 0
+      : instMax;
+  let latestLedger = instMax;
+  let minLedger = instMin;
 
   if (executable.type === 'contractExecutableStellarAsset') {
     return {
@@ -257,12 +266,19 @@ export async function resolveContractExecutable(
     const tagKey = buildExecutableTagLedgerKey(extRef.executableOwner, extRef.tag);
     const tagKeyB64 = tagKey.toXdr('base64');
     const tagResp = await client.getLedgerEntries([tagKey]);
-    const tagMax = tagResp.latestLedger;
-    const tagMin = tagResp.minLedger ?? tagResp.latestLedger;
+    const tagMax = isValidPositiveLedger(tagResp.latestLedger) ? tagResp.latestLedger : 0;
+    const tagMin =
+      tagResp.minLedger !== undefined
+        ? isValidPositiveLedger(tagResp.minLedger)
+          ? tagResp.minLedger
+          : 0
+        : tagMax;
     if (tagMax > latestLedger) {
       latestLedger = tagMax;
     }
-    if (tagMin > 0 && (minLedger === 0 || tagMin < minLedger)) {
+    if (!isValidPositiveLedger(tagMin) || !isValidPositiveLedger(minLedger)) {
+      minLedger = 0;
+    } else if (tagMin < minLedger) {
       minLedger = tagMin;
     }
 

@@ -97,6 +97,7 @@ export {
 } from './cap84.js';
 export {
   DEFAULT_RPC_URLS,
+  isValidPositiveLedger,
   inferRpcUrl,
   createSorobanRpcClient,
 } from './rpc.js';
