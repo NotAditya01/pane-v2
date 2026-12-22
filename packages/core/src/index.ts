@@ -86,4 +86,58 @@ export {
   DEFAULT_REFLECTOR_DECIMALS,
 } from './reflector.js';
 export type { ReflectorPriceData, ReflectorOptions } from './reflector.js';
+
+// --- Pane v2 Core Security Engines ---
+export {
+  isMuxedContractStrKey,
+  encodeMuxedContract,
+  decodeMuxedContract,
+  decodeMuxedScAddress,
+  decodeToMuxedIdMap,
+} from './cap84.js';
+export {
+  DEFAULT_RPC_URLS,
+  inferRpcUrl,
+  createSorobanRpcClient,
+} from './rpc.js';
+export type { CreateSorobanRpcClientOptions } from './rpc.js';
+export {
+  DEFAULT_CONTRACT_CODE_LRU_CAPACITY,
+  ContractCodeLruCache,
+  defaultContractCodeCache,
+  buildContractInstanceLedgerKey,
+  buildExecutableTagLedgerKey,
+  buildContractCodeLedgerKey,
+  resolveContractExecutable,
+  fetchContractCode,
+} from './resolver.js';
+export type {
+  ResolveContractExecutableOptions,
+  FetchContractCodeOptions,
+} from './resolver.js';
+export {
+  WASM_VALTYPE_I32,
+  WASM_VALTYPE_I64,
+  WASM_VALTYPE_F32,
+  WASM_VALTYPE_F64,
+  isStandardInternalWasmExport,
+  readU32Leb128,
+  inspectWasm,
+} from './wasm-inspect.js';
+export type { InspectWasmOptions } from './wasm-inspect.js';
+export {
+  PRIVILEGED_AUTH_FUNCTIONS,
+  simulateDiff,
+} from './simulate.js';
+export {
+  DEFAULT_MAX_ROTATION_HOPS,
+  buildRegistryAttestationKey,
+  buildRegistryRevokedHashKey,
+  buildRegistryRotatedToKey,
+  checkQuorum,
+} from './quorum.js';
+export { verifyManifest } from './verify-manifest.js';
+export { formatIntent, buildPreview } from './preview.js';
+export type { FormatIntentOptions } from './preview.js';
+
 export type * from './types.js';

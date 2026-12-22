@@ -365,3 +365,358 @@ export interface DescribeOptions {
     nowSeconds?: number;
   };
 }
+
+// ============================================================================
+// Pane v2 Core Security Engines Types
+// ============================================================================
+
+export type PaneStatus =
+  | 'verified'
+  | 'unverified'
+  | 'stale'
+  | 'intent_mismatch'
+  | 'revoked';
+
+export type VerifyManifestStatus =
+  | 'verified'
+  | 'unverified'
+  | 'stale'
+  | 'mismatch'
+  | 'revoked';
+
+export interface PaneWarning {
+  code: string;
+  severity: RiskSeverity;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+// --- CAP-84 Muxed Contracts & to_muxed_id ---
+
+export interface DecodedMuxedContract {
+  strkey: string;
+  contractId: string;
+  muxedId: bigint;
+}
+
+export interface DecodedMuxedRecipient {
+  kind: 'muxed_contract' | 'muxed_map';
+  strkey?: string;
+  contractId?: string;
+  recipient?: string;
+  muxedId?: bigint;
+  muxedIdType: 'u64' | 'bytes' | 'string' | 'other';
+  rawMuxedId: string;
+  amount?: bigint;
+}
+
+// --- Soroban RPC Client ---
+
+export interface RawLedgerEntryResult {
+  key: string;
+  xdr: string;
+  lastModifiedLedgerSeq?: number;
+  liveUntilLedgerSeq?: number;
+}
+
+export interface GetLedgerEntriesResponse {
+  latestLedger: number;
+  entries: RawLedgerEntryResult[];
+  byKey: Map<string, RawLedgerEntryResult>;
+}
+
+export interface RawSimulateStateChange {
+  type: 'created' | 'updated' | 'deleted';
+  key: string;
+  before?: string | null;
+  after?: string | null;
+}
+
+export interface RawSimulateTransactionResult {
+  latestLedger: number;
+  error?: string;
+  minResourceFee?: string;
+  results?: Array<{
+    auth?: string[];
+    xdr?: string;
+  }>;
+  events?: string[];
+  stateChanges?: RawSimulateStateChange[];
+  restorePreamble?: {
+    minResourceFee: string;
+    transactionData: string;
+  };
+  transactionData?: string;
+}
+
+export interface SorobanRpcClient {
+  rpcUrl: string;
+  getLedgerEntries(keys: xdr.LedgerKey[]): Promise<GetLedgerEntriesResponse>;
+  simulateTransaction(
+    txXdrBase64: string,
+    options?: { authMode?: 'enforce' | 'record' | 'record_allow_nonroot' },
+  ): Promise<RawSimulateTransactionResult>;
+}
+
+// --- §4.1 & CAP-85 Contract Resolver ---
+
+export type ContractExecutableKind = 'wasm' | 'stellar_asset' | 'external_ref';
+
+export type UpgradeabilityKind =
+  | 'immutable'
+  | 'upgradeable'
+  | 'cap85_fleet_upgradeable'
+  | 'stellar_asset';
+
+export interface Cap85BeaconInfo {
+  executableOwner: string;
+  tag: string;
+  resolvedWasmHash: string;
+  metadataCode: 'CAP85_FLEET_UPGRADEABLE';
+}
+
+export interface ResolvedContractExecutable {
+  contractId: string;
+  kind: ContractExecutableKind;
+  effectiveWasmHash?: string;
+  sacMetadata?: TokenMetadata;
+  beacon?: Cap85BeaconInfo;
+  upgradeability: UpgradeabilityKind;
+  latestLedger?: number;
+  stale: boolean;
+  expectedWasmHash?: string;
+  warnings: PaneWarning[];
+}
+
+// --- Pure-TS Wasm Export <-> SEP-48 Inspector ---
+
+export type WasmInspectionIssueCode =
+  | 'WASM_GHOST_EXPORT'
+  | 'WASM_PHANTOM_SPEC'
+  | 'WASM_ARITY_MISMATCH'
+  | 'SPEC_MALFORMED'
+  | 'WASM_HASH_MISMATCH'
+  | 'WASM_PARSE_ERROR';
+
+export interface WasmInspectionIssue {
+  code: WasmInspectionIssueCode;
+  message: string;
+  functionName?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface WasmExportInfo {
+  name: string;
+  kind: number;
+  index: number;
+  isInternal: boolean;
+  paramTypes?: number[];
+  resultTypes?: number[];
+}
+
+export interface WasmInspectionResult {
+  ok: boolean;
+  wasmHash: string;
+  hashVerified: boolean;
+  exports: WasmExportInfo[];
+  specFunctions: Sep48FunctionSpec[];
+  sep48Spec?: Sep48Spec;
+  issues: WasmInspectionIssue[];
+}
+
+// --- Simulation Lie Detector ---
+
+export interface BalanceDelta {
+  account: string;
+  asset: string;
+  assetContractId?: string;
+  assetSymbol?: string;
+  assetIssuer?: string;
+  decimals?: number;
+  before: bigint;
+  after: bigint;
+  delta: bigint;
+  formattedDelta?: string;
+  source: 'account' | 'trustline' | 'sac_balance';
+  muxedRecipient?: DecodedMuxedRecipient;
+}
+
+export interface SimulatedAuthNode {
+  functionType: 'CONTRACT_FN' | 'CREATE_CONTRACT' | 'CREATE_CONTRACT_V2';
+  contractId?: string;
+  functionName?: string;
+  args: DecodedRawArg[];
+  subInvocations: SimulatedAuthNode[];
+  isPrivileged: boolean;
+  isDeclared: boolean;
+  depth: number;
+  muxedRecipients?: DecodedMuxedRecipient[];
+}
+
+export interface VerifiedEvent {
+  contractId?: string;
+  topics: string[];
+  data: string;
+  verifiedSac: boolean;
+  isTransferTopic: boolean;
+  spoofedTransfer: boolean;
+  muxedRecipient?: DecodedMuxedRecipient;
+}
+
+export interface UnexpectedCall {
+  contractId?: string;
+  functionName: string;
+  reason: string;
+  authDepth: number;
+}
+
+export interface DeclaredCallRef {
+  contractId?: string;
+  functionName: string;
+}
+
+export interface SimulateDiffOptions {
+  xdr: string;
+  networkPassphrase: string;
+  rpcUrl?: string;
+  rpcClient?: SorobanRpcClient;
+  fetchFn?: typeof fetch;
+  declaredCalls?: DeclaredCallRef[];
+  verifiedSacContractIds?: string[];
+  extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
+  currentLedger?: number;
+  distantExpiryLedgers?: number;
+}
+
+export interface SimulateDiffResult {
+  ok: boolean;
+  latestLedger: number;
+  minResourceFee?: string;
+  stateChanges: BalanceDelta[];
+  rawStateChangeCount: number;
+  authTree: SimulatedAuthNode[];
+  events: VerifiedEvent[];
+  restorePreamble?: {
+    minResourceFee: string;
+    transactionData: string;
+  };
+  unexpectedCalls: UnexpectedCall[];
+  warnings: PaneWarning[];
+  error?: string;
+}
+
+// --- Multi-Curator Quorum & 1-Veto Revocation ---
+
+export type QuorumStatus = 'verified' | 'revoked' | 'mismatch' | 'unverified';
+
+export interface CuratorVote {
+  configuredCurator: string;
+  activeCurator: string;
+  rotationChain: string[];
+  status: 'verified' | 'revoked' | 'mismatch' | 'missing';
+  attestation?: OnChainAttestation;
+  revokedHash?: boolean;
+  ledger?: number;
+}
+
+export interface QuorumReport {
+  status: QuorumStatus;
+  threshold: number;
+  totalCurators: number;
+  verifiedCount: number;
+  revokingCurator?: string;
+  revokingLedger?: number;
+  mismatchCurator?: string;
+  expectedSha256: string;
+  actualSha256?: string;
+  votes: CuratorVote[];
+  latestLedger?: number;
+}
+
+export interface CheckQuorumOptions {
+  wasmHash: string;
+  descriptorSha256: string;
+  curators: string[];
+  threshold?: number;
+  registryContractId: string;
+  networkPassphrase: string;
+  rpcUrl?: string;
+  rpcClient?: SorobanRpcClient;
+  fetchFn?: typeof fetch;
+  maxRotationHops?: number;
+}
+
+// --- verifyManifest() & buildPreview() & formatIntent() ---
+
+export interface VerifyManifestOptions {
+  manifest: string | DescriptorDocument;
+  contractId: string;
+  networkPassphrase: string;
+  rpcUrl?: string;
+  rpcClient?: SorobanRpcClient;
+  fetchFn?: typeof fetch;
+  expectedHash?: string;
+  curators?: string[];
+  quorum?: number;
+  registryContractId?: string;
+  skipWasmInspect?: boolean;
+  extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
+}
+
+export interface VerifyManifestResult {
+  status: VerifyManifestStatus;
+  manifestHash: string;
+  effectiveWasmHash?: string;
+  upgradeability: UpgradeabilityKind;
+  beacon?: Cap85BeaconInfo;
+  wasmInspection?: WasmInspectionResult;
+  quorumReport?: QuorumReport;
+  validation: ValidationResult;
+  warnings: PaneWarning[];
+  latestLedger?: number;
+}
+
+export interface FormattedIntentSummary {
+  headline: string;
+  contractId?: string;
+  functionName?: string;
+  fields: Array<{ label: string; value: string }>;
+  balanceDeltas: string[];
+  warnings: string[];
+}
+
+export interface BuildPreviewOptions {
+  xdr: string;
+  networkPassphrase: string;
+  manifest?: string | DescriptorDocument;
+  registryUrl?: string;
+  rpcUrl?: string;
+  rpcClient?: SorobanRpcClient;
+  fetchFn?: typeof fetch;
+  curators?: string[];
+  quorum?: number;
+  registryContractId?: string;
+  skipSimulation?: boolean;
+  skipWasmInspect?: boolean;
+  extraSacAssets?: Array<{ code: string; issuer?: string; isNative?: boolean }>;
+  distantExpiryLedgers?: number;
+}
+
+export interface PanePreview {
+  status: PaneStatus;
+  intent: FormattedIntentSummary;
+  stateChanges: BalanceDelta[];
+  authTree: SimulatedAuthNode[];
+  warnings: PaneWarning[];
+  manifestHash?: string;
+  effectiveWasmHash?: string;
+  upgradeability?: UpgradeabilityKind;
+  beacon?: Cap85BeaconInfo;
+  quorumReport?: QuorumReport;
+  wasmInspection?: WasmInspectionResult;
+  verification?: VerifyManifestResult;
+  simulation?: SimulateDiffResult;
+  latestLedger?: number;
+  checkedAt: string;
+  raw: DecodedXdrPayload;
+}

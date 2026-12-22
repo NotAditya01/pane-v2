@@ -1,0 +1,208 @@
+import { sha256Utf8Hex } from './format.js';
+import { checkQuorum } from './quorum.js';
+import { fetchContractCode, resolveContractExecutable } from './resolver.js';
+import { createSorobanRpcClient } from './rpc.js';
+import type {
+  PaneWarning,
+  QuorumReport,
+  ValidationResult,
+  VerifyManifestOptions,
+  VerifyManifestResult,
+  VerifyManifestStatus,
+  WasmInspectionResult,
+} from './types.js';
+import { validateDescriptor } from './validator.js';
+import { inspectWasm } from './wasm-inspect.js';
+
+/**
+ * End-to-end manifest verification pipeline:
+ *  1. Computes exact UTF-8 SHA-256 of the descriptor document.
+ *  2. Resolves the contract's §4.1 effective executable (offline SAC / Wasm / CAP-85 ExternalRef).
+ *  3. Fetches & inspects Wasm exports <-> `contractspecv0` (unless `skipWasmInspect` or SAC).
+ *  4. Runs 3-layer descriptor validation against the verified SEP-48 spec.
+ *  5. Checks multi-curator on-chain quorum + 1-veto revocation (when curators + registryContractId are provided).
+ *  6. Computes deterministic status: `revoked` > `mismatch` > `stale` > `verified` > `unverified`.
+ */
+export async function verifyManifest(
+  options: VerifyManifestOptions,
+): Promise<VerifyManifestResult> {
+  const {
+    manifest,
+    contractId,
+    networkPassphrase,
+    rpcUrl,
+    fetchFn,
+    expectedHash,
+    curators,
+    quorum,
+    registryContractId,
+    skipWasmInspect = false,
+    extraSacAssets,
+  } = options;
+
+  const rawJson = typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
+  const manifestHash = sha256Utf8Hex(rawJson).toLowerCase();
+  const warnings: PaneWarning[] = [];
+
+  // Layer 1 + 2 validation upfront so we can inspect wasm_hashes for drift detection
+  let validation: ValidationResult = validateDescriptor(rawJson);
+
+  const client =
+    options.rpcClient ?? createSorobanRpcClient({ rpcUrl, networkPassphrase, fetchFn });
+
+  const declaredHashes =
+    validation.document?.wasm_hashes.map((h) => h.toLowerCase()) ?? [];
+
+  const resolved = await resolveContractExecutable({
+    contractId,
+    networkPassphrase,
+    rpcClient: client,
+    extraSacAssets,
+  });
+
+  warnings.push(...resolved.warnings);
+  let latestLedger = resolved.latestLedger;
+
+  // Drift check: does the manifest's wasm_hashes include the live effectiveWasmHash?
+  let stale = resolved.stale;
+  if (
+    resolved.effectiveWasmHash &&
+    declaredHashes.length > 0 &&
+    !declaredHashes.includes(resolved.effectiveWasmHash)
+  ) {
+    stale = true;
+    warnings.push({
+      code: 'STALE_ATTESTATION',
+      severity: 'MEDIUM',
+      message: `Live executable hash ${resolved.effectiveWasmHash} is not in manifest wasm_hashes [${declaredHashes.join(', ')}].`,
+      details: {
+        effectiveWasmHash: resolved.effectiveWasmHash,
+        manifestWasmHashes: declaredHashes,
+      },
+    });
+  }
+
+  // Optional expectedHash check
+  let expectedHashMismatch = false;
+  if (expectedHash && expectedHash.toLowerCase() !== manifestHash) {
+    expectedHashMismatch = true;
+    warnings.push({
+      code: 'DESCRIPTOR_HASH_MISMATCH',
+      severity: 'HIGH',
+      message: `Manifest SHA-256 (${manifestHash}) does not match expectedHash (${expectedHash.toLowerCase()}).`,
+      details: { expectedHash: expectedHash.toLowerCase(), manifestHash },
+    });
+  }
+
+  // Wasm inspection + Layer 3 validation against verified contractspecv0
+  let wasmInspection: WasmInspectionResult | undefined;
+  if (resolved.effectiveWasmHash && !skipWasmInspect) {
+    const code = await fetchContractCode({
+      wasmHash: resolved.effectiveWasmHash,
+      networkPassphrase,
+      rpcClient: client,
+    });
+    if (code.latestLedger && (!latestLedger || code.latestLedger > latestLedger)) {
+      latestLedger = code.latestLedger;
+    }
+
+    wasmInspection = inspectWasm(code.wasmBytes, {
+      expectedWasmHash: resolved.effectiveWasmHash,
+    });
+
+    for (const issue of wasmInspection.issues) {
+      warnings.push({
+        code: issue.code,
+        severity: 'HIGH',
+        message: issue.message,
+        details: issue.details,
+      });
+    }
+
+    if (wasmInspection.sep48Spec) {
+      validation = validateDescriptor(rawJson, wasmInspection.sep48Spec);
+    }
+  }
+
+  // Multi-curator quorum + 1-veto revocation check
+  let quorumReport: QuorumReport | undefined;
+  if (
+    resolved.effectiveWasmHash &&
+    curators &&
+    curators.length > 0 &&
+    registryContractId
+  ) {
+    quorumReport = await checkQuorum({
+      wasmHash: resolved.effectiveWasmHash,
+      descriptorSha256: manifestHash,
+      curators,
+      threshold: quorum,
+      registryContractId,
+      networkPassphrase,
+      rpcClient: client,
+    });
+
+    if (quorumReport.latestLedger && (!latestLedger || quorumReport.latestLedger > latestLedger)) {
+      latestLedger = quorumReport.latestLedger;
+    }
+
+    if (quorumReport.status === 'revoked') {
+      warnings.push({
+        code: 'REVOKED_DESCRIPTOR',
+        severity: 'HIGH',
+        message: `Descriptor revoked by curator ${quorumReport.revokingCurator ?? 'unknown'}${
+          quorumReport.revokingLedger ? ` at ledger #${quorumReport.revokingLedger}` : ''
+        }.`,
+        details: {
+          revokingCurator: quorumReport.revokingCurator,
+          revokingLedger: quorumReport.revokingLedger,
+        },
+      });
+    } else if (quorumReport.status === 'mismatch') {
+      warnings.push({
+        code: 'DESCRIPTOR_HASH_MISMATCH',
+        severity: 'HIGH',
+        message: `Curator ${quorumReport.mismatchCurator ?? 'unknown'} attested a different descriptor digest (${quorumReport.actualSha256 ?? 'unknown'}).`,
+        details: {
+          mismatchCurator: quorumReport.mismatchCurator,
+          expectedSha256: quorumReport.expectedSha256,
+          actualSha256: quorumReport.actualSha256,
+        },
+      });
+    }
+  }
+
+  // Compute deterministic VerifyManifestStatus
+  let status: VerifyManifestStatus;
+  if (quorumReport?.status === 'revoked') {
+    status = 'revoked';
+  } else if (
+    expectedHashMismatch ||
+    quorumReport?.status === 'mismatch' ||
+    !validation.valid ||
+    (wasmInspection && !wasmInspection.ok)
+  ) {
+    status = 'mismatch';
+  } else if (stale) {
+    status = 'stale';
+  } else if (quorumReport?.status === 'verified') {
+    status = 'verified';
+  } else if (resolved.kind === 'stellar_asset' && validation.valid && !quorumReport) {
+    status = 'verified';
+  } else {
+    status = 'unverified';
+  }
+
+  return {
+    status,
+    manifestHash,
+    effectiveWasmHash: resolved.effectiveWasmHash,
+    upgradeability: resolved.upgradeability,
+    beacon: resolved.beacon,
+    wasmInspection,
+    quorumReport,
+    validation,
+    warnings,
+    latestLedger,
+  };
+}
