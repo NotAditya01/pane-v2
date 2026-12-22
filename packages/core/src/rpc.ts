@@ -23,6 +23,18 @@ export function isValidPositiveLedger(value: unknown): value is number {
 }
 
 /**
+ * H9: Validates a ledger range (`minLedger` and `latestLedger` both positive safe integers
+ * with `minLedger <= latestLedger`). Rejects inverted bounds.
+ */
+export function isValidLedgerRange(minLedger: unknown, latestLedger: unknown): boolean {
+  return (
+    isValidPositiveLedger(minLedger) &&
+    isValidPositiveLedger(latestLedger) &&
+    minLedger <= latestLedger
+  );
+}
+
+/**
  * Infers the default Soroban RPC URL from a Stellar `networkPassphrase`,
  * unless an explicit `rpcUrl` override is provided.
  */
@@ -187,9 +199,16 @@ export function createSorobanRpcClient(
       if (simOpts?.authMode) {
         params.authMode = simOpts.authMode;
       }
-      const res = await callRpc<RawSimulateTransactionResult>('simulateTransaction', params);
+      const res = await callRpc<RawSimulateTransactionResult | null>('simulateTransaction', params);
+      // H3: Guard against JSON-RPC `result: null` or non-object payloads without throwing
+      if (!res || typeof res !== 'object' || Array.isArray(res)) {
+        return {
+          latestLedger: 0,
+          error: 'Soroban RPC simulateTransaction returned a non-object result.',
+        };
+      }
       return {
-        latestLedger: res.latestLedger ?? 0,
+        latestLedger: res.latestLedger as number,
         error: res.error,
         minResourceFee: res.minResourceFee,
         results: res.results,

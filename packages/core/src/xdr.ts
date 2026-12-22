@@ -381,7 +381,13 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
 // --- §4.4 Path Traversal & Argument Type Checking ---
 
 export type PathExtractionResult =
-  | { status: 'ok'; value: xdr.ScVal; specType: Sep48Type }
+  | {
+      status: 'ok';
+      value: xdr.ScVal;
+      specType: Sep48Type;
+      /** Canonical runtime path with negative vector/tuple indices normalized (H2). */
+      canonicalPath: Array<string | number>;
+    }
   | { status: 'omitted' }
   | { status: 'error'; reason: string };
 
@@ -404,6 +410,7 @@ export function extractValueAtPath(
 
   let currentVal: xdr.ScVal = args[inputIdx]!;
   let currentType: Sep48Type = inputSpecs[inputIdx]!.type;
+  const canonicalPath: Array<string | number> = [first];
 
   for (const seg of rest) {
     if (typeof seg === 'number') {
@@ -424,6 +431,7 @@ export function extractValueAtPath(
             reason: `Vector index ${seg} out of bounds (length ${vec.length}).`,
           };
         }
+        canonicalPath.push(idx);
         currentVal = vec[idx]!;
         currentType = currentType.elementType;
       } else if (currentType.kind === 'tuple') {
@@ -438,6 +446,7 @@ export function extractValueAtPath(
         if (idx < 0 || idx >= arity) {
           return { status: 'error', reason: `Tuple index ${seg} out of bounds.` };
         }
+        canonicalPath.push(idx);
         currentVal = vec[idx]!;
         currentType = currentType.valueTypes[idx]!;
       } else if (currentType.kind === 'udt') {
@@ -459,6 +468,7 @@ export function extractValueAtPath(
         if (idx < 0 || idx >= arity) {
           return { status: 'error', reason: `Tuple struct index ${seg} out of bounds.` };
         }
+        canonicalPath.push(idx);
         currentVal = vec[idx]!;
         currentType = st.fields[idx]!.type;
       } else {
@@ -502,6 +512,7 @@ export function extractValueAtPath(
       if (!found) {
         // §4.4 + CAP-86: sparse struct map may omit empty `option` member -> SCV_VOID
         if (memberSpec.type.kind === 'option') {
+          canonicalPath.push(seg);
           currentVal = xdr.ScVal.scvVoid();
           currentType = memberSpec.type;
         } else {
@@ -511,13 +522,14 @@ export function extractValueAtPath(
           };
         }
       } else {
+        canonicalPath.push(seg);
         currentVal = found.val;
         currentType = memberSpec.type;
       }
     }
   }
 
-  return { status: 'ok', value: currentVal, specType: currentType };
+  return { status: 'ok', value: currentVal, specType: currentType, canonicalPath };
 }
 
 /**

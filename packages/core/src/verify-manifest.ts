@@ -1,7 +1,7 @@
 import { sha256Utf8Hex } from './format.js';
 import { checkQuorum } from './quorum.js';
 import { fetchContractCode, resolveContractExecutable } from './resolver.js';
-import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
+import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import type {
   PaneWarning,
   QuorumReport,
@@ -65,14 +65,14 @@ export async function verifyManifest(
 
   warnings.push(...resolved.warnings);
   let latestLedger = isValidPositiveLedger(resolved.latestLedger) ? resolved.latestLedger : 0;
-  // H9: Never replace explicit minLedger: 0 with latestLedger
+  // H9: Never replace explicit minLedger: 0 with latestLedger; enforce minLedger <= latestLedger
   let minLedger =
     resolved.minLedger === undefined
       ? latestLedger
-      : isValidPositiveLedger(resolved.minLedger)
+      : isValidLedgerRange(resolved.minLedger, latestLedger)
         ? resolved.minLedger
         : 0;
-  let ledgerProvenanceInvalid = !isValidPositiveLedger(minLedger) || !isValidPositiveLedger(latestLedger);
+  let ledgerProvenanceInvalid = !isValidLedgerRange(minLedger, latestLedger);
 
   // C2: Verified SACs use trusted built-in SAC descriptors; never promote arbitrary external manifests.
   if (resolved.kind === 'stellar_asset') {
@@ -140,12 +140,12 @@ export async function verifyManifest(
           : isValidPositiveLedger(code.minLedger)
             ? code.minLedger
             : 0;
-      if (!isValidPositiveLedger(code.latestLedger) || !isValidPositiveLedger(codeMin)) {
+      if (!isValidLedgerRange(codeMin, code.latestLedger)) {
         ledgerProvenanceInvalid = true;
         minLedger = 0;
       } else {
-        if (code.latestLedger > latestLedger) {
-          latestLedger = code.latestLedger;
+        if ((code.latestLedger as number) > latestLedger) {
+          latestLedger = code.latestLedger as number;
         }
         if (!ledgerProvenanceInvalid && (minLedger === 0 || codeMin < minLedger)) {
           minLedger = codeMin;
@@ -216,7 +216,7 @@ export async function verifyManifest(
     if (quorumReport.latestLedger && (!latestLedger || quorumReport.latestLedger > latestLedger)) {
       latestLedger = quorumReport.latestLedger;
     }
-    if (!isValidPositiveLedger(qMin) || !isValidPositiveLedger(quorumReport.latestLedger)) {
+    if (!isValidLedgerRange(qMin, quorumReport.latestLedger)) {
       ledgerProvenanceInvalid = true;
       minLedger = 0;
     } else if (!ledgerProvenanceInvalid && (minLedger === 0 || qMin < minLedger)) {

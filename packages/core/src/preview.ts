@@ -10,7 +10,7 @@ import {
 } from './format.js';
 import { checkQuorum } from './quorum.js';
 import { resolveContractExecutable } from './resolver.js';
-import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
+import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import {
   SAC_BUILTIN_FUNCTIONS,
   SAC_POSITIONAL_SPECS,
@@ -605,7 +605,15 @@ function reconcileSpendingIntent(params: {
         : undefined;
 
     if (assetIssuer && expectedFrom === assetIssuer) {
-      // Issuer distribution / mint: no debit from issuer required; verify recipient credit === amount
+      // H2: Issuer distribution / mint: no debit from issuer expected; reject any unexpected issuer debit!
+      if (fromDebitTotal > 0n) {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC issuer distribution unexpectedly debited issuer ${assetIssuer} by ${fromDebitTotal.toString(10)}.`,
+        });
+      }
       if (toCreditTotal !== expectedAmount) {
         if (toCreditTotal === 0n) {
           unreconciled = true;
@@ -627,7 +635,15 @@ function reconcileSpendingIntent(params: {
     }
 
     if (assetIssuer && expectedTo === assetIssuer) {
-      // Return / burn to issuer: no credit on issuer required; verify sender debit === amount
+      // H2: Return / burn to issuer: no credit on issuer expected; reject any unexpected issuer credit!
+      if (toCreditTotal > 0n) {
+        intentMismatch = true;
+        warnings.push({
+          code: 'INTENT_MISMATCH',
+          severity: 'HIGH',
+          message: `SAC return to issuer unexpectedly credited issuer ${assetIssuer} by ${toCreditTotal.toString(10)}.`,
+        });
+      }
       if (fromDebitTotal !== expectedAmount) {
         if (fromDebitTotal === 0n) {
           unreconciled = true;
@@ -837,9 +853,25 @@ function reconcileSpendingIntent(params: {
   }
 
   const expectedSpendByAsset = new Map<string, bigint>();
+  const seenCanonicalSpendPaths = new Set<string>();
+
   for (const field of spendingFields) {
     const ext = extractValueAtPath(field.path, scVals, fnSpec.inputs, structs, true);
     if (ext.status !== 'ok') continue;
+
+    // H2: Deduplicate aliased runtime paths (e.g. [0] and [-1] on a 1-element vector) so spend caps cannot be double-counted!
+    const canonicalKey = JSON.stringify(ext.canonicalPath);
+    if (seenCanonicalSpendPaths.has(canonicalKey)) {
+      unreconciled = true;
+      warnings.push({
+        code: 'INTENT_ALIASED_SPEND_PATH',
+        severity: 'MEDIUM',
+        message: `Multiple role="spend" fields alias the same runtime argument location ${canonicalKey}; withholding verified status.`,
+      });
+      return { warnings, intentMismatch, unreconciled };
+    }
+    seenCanonicalSpendPaths.add(canonicalKey);
+
     const amount = scValToBigIntSafe(ext.value);
     if (amount === null || amount < 0n) continue;
 
@@ -1052,17 +1084,14 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   let postSimQuorumStatus = verification?.quorumReport?.status;
   let ledgerProvenanceValid = true;
 
-  // Locally derived offline SACs have sacMetadata and zero RPC calls; RPC-resolved SACs & all non-SACs MUST have valid positive minLedger!
+  // Locally derived offline SACs have sacMetadata and zero RPC calls; RPC-resolved SACs & all non-SACs MUST have valid ledger range (minLedger <= latestLedger)!
   const resolvedUsedRpc = Boolean(resolvedContract && (!isVerifiedSac || !resolvedContract.sacMetadata));
   if (resolvedUsedRpc && resolvedContract) {
     const resMin =
       resolvedContract.minLedger === undefined
         ? resolvedContract.latestLedger
         : resolvedContract.minLedger;
-    if (
-      !isValidPositiveLedger(resMin) ||
-      !isValidPositiveLedger(resolvedContract.latestLedger)
-    ) {
+    if (!isValidLedgerRange(resMin, resolvedContract.latestLedger)) {
       ledgerProvenanceValid = false;
     }
   }
@@ -1071,10 +1100,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
       verification.minLedger === undefined
         ? verification.latestLedger
         : verification.minLedger;
-    if (
-      !isValidPositiveLedger(verMin) ||
-      !isValidPositiveLedger(verification.latestLedger)
-    ) {
+    if (!isValidLedgerRange(verMin, verification.latestLedger)) {
       ledgerProvenanceValid = false;
     }
     if (verification.quorumReport) {
@@ -1082,10 +1108,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
         verification.quorumReport.minLedger === undefined
           ? verification.quorumReport.latestLedger
           : verification.quorumReport.minLedger;
-      if (
-        !isValidPositiveLedger(qMin) ||
-        !isValidPositiveLedger(verification.quorumReport.latestLedger)
-      ) {
+      if (!isValidLedgerRange(qMin, verification.quorumReport.latestLedger)) {
         ledgerProvenanceValid = false;
       }
     }
@@ -1125,29 +1148,26 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
           expectedWasmHash: authoritativeWasmHash,
           extraSacAssets,
         });
-        // H9: NEVER fall back to latestLedger when minLedger is explicitly 0!
+        // H9: NEVER fall back to latestLedger when minLedger is explicitly 0; enforce minLedger <= latestLedger!
         const execRecheckMin =
           recheckExec.minLedger === undefined
-            ? isValidPositiveLedger(recheckExec.latestLedger)
-              ? recheckExec.latestLedger
-              : 0
-            : isValidPositiveLedger(recheckExec.minLedger)
-              ? recheckExec.minLedger
-              : 0;
+            ? recheckExec.latestLedger
+            : recheckExec.minLedger;
+        const execRecheckValid = isValidLedgerRange(execRecheckMin, recheckExec.latestLedger);
 
         if (
           recheckExec.stale ||
           recheckExec.effectiveWasmHash !== authoritativeWasmHash ||
-          !isValidPositiveLedger(execRecheckMin) ||
-          execRecheckMin < simulation.latestLedger
+          !execRecheckValid ||
+          (execRecheckMin as number) < simulation.latestLedger
         ) {
           snapshotStale = true;
           warnings.push({
             code: 'STALE_ATTESTATION',
             severity: 'MEDIUM',
             message:
-              !isValidPositiveLedger(execRecheckMin) || execRecheckMin < simulation.latestLedger
-                ? `Post-simulation executable recheck (ledger #${execRecheckMin}) is invalid or older than simulation ledger #${simulation.latestLedger}.`
+              !execRecheckValid || (execRecheckMin as number) < simulation.latestLedger
+                ? `Post-simulation executable recheck (minLedger=#${String(execRecheckMin)}, latestLedger=#${String(recheckExec.latestLedger)}) is invalid or older than simulation ledger #${simulation.latestLedger}.`
                 : `Contract executable changed between verification (ledger #${preMinLedger}) and simulation (ledger #${simulation.latestLedger}).`,
           });
         } else if (
@@ -1165,15 +1185,12 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             networkPassphrase,
             rpcClient: client,
           });
-          // H9: NEVER fall back to latestLedger when minLedger is explicitly 0!
+          // H9: NEVER fall back to latestLedger when minLedger is explicitly 0; enforce minLedger <= latestLedger!
           const quorumRecheckMin =
             recheckQuorum.minLedger === undefined
-              ? isValidPositiveLedger(recheckQuorum.latestLedger)
-                ? recheckQuorum.latestLedger
-                : 0
-              : isValidPositiveLedger(recheckQuorum.minLedger)
-                ? recheckQuorum.minLedger
-                : 0;
+              ? recheckQuorum.latestLedger
+              : recheckQuorum.minLedger;
+          const quorumRecheckValid = isValidLedgerRange(quorumRecheckMin, recheckQuorum.latestLedger);
           postSimQuorumStatus = recheckQuorum.status;
 
           // H8: Monotonic synchronization — NEVER downgrade a stronger negative status (e.g. revoked -> mismatch/stale)
@@ -1199,7 +1216,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
               severity: 'HIGH',
               message: `Post-simulation quorum recheck found digest mismatch from curator ${recheckQuorum.mismatchCurator ?? 'unknown'} (${recheckQuorum.actualSha256 ?? 'unknown'}).`,
             });
-          } else if (quorumRecheckMin < simulation.latestLedger) {
+          } else if (!quorumRecheckValid || (quorumRecheckMin as number) < simulation.latestLedger) {
             verification = {
               ...verification,
               status: combineVerifyStatus(verification.status, 'stale'),
@@ -1209,7 +1226,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             warnings.push({
               code: 'STALE_ATTESTATION',
               severity: 'MEDIUM',
-              message: `Post-simulation quorum recheck (ledger #${quorumRecheckMin}) is older than simulation ledger #${simulation.latestLedger}.`,
+              message: `Post-simulation quorum recheck (minLedger=#${String(quorumRecheckMin)}, latestLedger=#${String(recheckQuorum.latestLedger)}) is invalid or older than simulation ledger #${simulation.latestLedger}.`,
             });
           } else if (recheckQuorum.status !== 'verified') {
             verification = {

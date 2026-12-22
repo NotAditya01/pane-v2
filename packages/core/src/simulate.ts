@@ -4,7 +4,7 @@ import { decodeToMuxedIdMap } from './cap84.js';
 import { formatAmount } from './format.js';
 import { buildContractInstanceLedgerKey } from './resolver.js';
 import { DEFAULT_DISTANT_EXPIRY_LEDGERS, checkDistantExpiryFlag } from './risks.js';
-import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
+import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   BalanceDelta,
@@ -632,12 +632,9 @@ async function resolveDynamicSacContractIds(
 
   try {
     const resp = await client.getLedgerEntries(toQuery.map((q) => q.key));
-    // H9: Validate positive ledger provenance on dynamic SAC lookup before trusting verified_sac or confirmed_non_sac
-    const respMinValid =
-      resp.minLedger === undefined
-        ? isValidPositiveLedger(resp.latestLedger)
-        : isValidPositiveLedger(resp.minLedger);
-    if (!isValidPositiveLedger(resp.latestLedger) || !respMinValid) {
+    // H9: Validate positive ledger range (minLedger <= latestLedger) on dynamic SAC lookup
+    const respMin = resp.minLedger === undefined ? resp.latestLedger : resp.minLedger;
+    if (!isValidLedgerRange(respMin, resp.latestLedger)) {
       for (const q of toQuery) {
         statusMap.set(q.contractId, 'unresolved');
       }
@@ -774,9 +771,73 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   const client =
     options.rpcClient ?? createSorobanRpcClient({ rpcUrl, networkPassphrase, fetchFn });
 
-  const sim = await client.simulateTransaction(txXdr, { authMode: selectedAuthMode });
+  const simRaw = await client.simulateTransaction(txXdr, { authMode: selectedAuthMode });
+  // H3: Guard against null or non-object simulation result before accessing any property
+  if (!simRaw || typeof simRaw !== 'object' || Array.isArray(simRaw)) {
+    return {
+      ok: false,
+      latestLedger: 0,
+      stateChanges: [],
+      rawStateChangeCount: 0,
+      authTree: [],
+      events: [],
+      unexpectedCalls,
+      warnings: [
+        ...warnings,
+        {
+          code: 'MALFORMED_SIMULATION_XDR',
+          severity: 'HIGH',
+          message: 'Soroban simulateTransaction returned a null or non-object payload.',
+        },
+      ],
+      malformedEvidence: true,
+      hasExecutionResults: false,
+      error: 'Soroban simulateTransaction returned a null or non-object payload.',
+    };
+  }
+  const sim = simRaw;
   const latestLedgerValid = isValidPositiveLedger(sim.latestLedger);
   const latestLedger = latestLedgerValid ? sim.latestLedger : 0;
+
+  // H3: Validate optional top-level fields before trusting simulation payload
+  let optionalFieldsMalformed = false;
+  if (sim.error !== undefined && typeof sim.error !== 'string') {
+    optionalFieldsMalformed = true;
+    warnings.push({
+      code: 'MALFORMED_SIMULATION_XDR',
+      severity: 'HIGH',
+      message: `Simulation "error" field must be a string when present, got ${typeof sim.error}.`,
+    });
+  }
+  if (
+    sim.restorePreamble !== undefined &&
+    (!sim.restorePreamble ||
+      typeof sim.restorePreamble !== 'object' ||
+      Array.isArray(sim.restorePreamble))
+  ) {
+    optionalFieldsMalformed = true;
+    warnings.push({
+      code: 'MALFORMED_SIMULATION_XDR',
+      severity: 'HIGH',
+      message: 'Simulation "restorePreamble" field must be a plain object when present.',
+    });
+  }
+  if (sim.minResourceFee !== undefined && typeof sim.minResourceFee !== 'string') {
+    optionalFieldsMalformed = true;
+    warnings.push({
+      code: 'MALFORMED_SIMULATION_XDR',
+      severity: 'HIGH',
+      message: `Simulation "minResourceFee" field must be a string when present, got ${typeof sim.minResourceFee}.`,
+    });
+  }
+  if (sim.transactionData !== undefined && typeof sim.transactionData !== 'string') {
+    optionalFieldsMalformed = true;
+    warnings.push({
+      code: 'MALFORMED_SIMULATION_XDR',
+      severity: 'HIGH',
+      message: `Simulation "transactionData" field must be a string when present, got ${typeof sim.transactionData}.`,
+    });
+  }
 
   // H4: Always inspect original transaction auth entries & expiration ledgers independently
   const refLedger = currentLedger ?? (latestLedger > 0 ? latestLedger : undefined);
@@ -813,16 +874,19 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     }
   }
 
-  if (sim.error) {
+  if (typeof sim.error === 'string' && sim.error.length > 0) {
     return {
       ok: false,
       latestLedger,
-      minResourceFee: sim.minResourceFee,
+      minResourceFee: typeof sim.minResourceFee === 'string' ? sim.minResourceFee : undefined,
       stateChanges: [],
-      rawStateChangeCount: sim.stateChanges?.length ?? 0,
+      rawStateChangeCount: Array.isArray(sim.stateChanges) ? sim.stateChanges.length : 0,
       authTree: originalAuthNodes,
       events: [],
-      restorePreamble: sim.restorePreamble,
+      restorePreamble:
+        sim.restorePreamble && typeof sim.restorePreamble === 'object' && !Array.isArray(sim.restorePreamble)
+          ? sim.restorePreamble
+          : undefined,
       unexpectedCalls,
       warnings: [
         ...warnings,
@@ -837,7 +901,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     };
   }
 
-  let malformedEvidence = false;
+  let malformedEvidence = optionalFieldsMalformed;
   let unresolvedSacEvidence = false;
   let upgradeDetected = false;
   const verifiedSacSet = new Set(verifiedSacContractIds);
@@ -850,13 +914,19 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
-  // 1. Check restorePreamble
-  if (sim.restorePreamble) {
+  // 1. Check restorePreamble (only if valid plain object)
+  const validRestorePreamble =
+    sim.restorePreamble &&
+    typeof sim.restorePreamble === 'object' &&
+    !Array.isArray(sim.restorePreamble)
+      ? sim.restorePreamble
+      : undefined;
+  if (validRestorePreamble) {
     warnings.push({
       code: 'RESTORE_PREAMBLE_REQUIRED',
       severity: 'MEDIUM',
-      message: `Transaction requires archived state restoration (minResourceFee: ${sim.restorePreamble.minResourceFee}). Re-simulate before signing.`,
-      details: { minResourceFee: sim.restorePreamble.minResourceFee },
+      message: `Transaction requires archived state restoration (minResourceFee: ${String(validRestorePreamble.minResourceFee)}). Re-simulate before signing.`,
+      details: { minResourceFee: validRestorePreamble.minResourceFee },
     });
   }
 
@@ -1245,12 +1315,12 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   return {
     ok: !malformedEvidence,
     latestLedger,
-    minResourceFee: sim.minResourceFee,
+    minResourceFee: typeof sim.minResourceFee === 'string' ? sim.minResourceFee : undefined,
     stateChanges,
     rawStateChangeCount: rawStateChanges.length,
     authTree,
     events,
-    restorePreamble: sim.restorePreamble,
+    restorePreamble: validRestorePreamble,
     unexpectedCalls,
     warnings,
     malformedEvidence,

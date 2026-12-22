@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { Address, xdr } from '@stellar/stellar-sdk';
 import { bytesToHex, hexToBytes, toUint8Array } from './bytes.js';
-import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
+import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   Cap85BeaconInfo,
@@ -153,7 +153,7 @@ function extractWasmHashFromTagVal(val: xdr.ScVal): string | null {
 
 /**
  * H9: Extracts strict minLedger provenance from a getLedgerEntries response.
- * Never replaces an explicit `minLedger: 0` with `latestLedger`.
+ * Never replaces an explicit `minLedger: 0` with `latestLedger`, and rejects inverted bounds (`minLedger > latestLedger`).
  */
 function resolveResponseMinLedger(resp: GetLedgerEntriesResponse): number {
   if (!isValidPositiveLedger(resp.latestLedger)) {
@@ -162,7 +162,7 @@ function resolveResponseMinLedger(resp: GetLedgerEntriesResponse): number {
   if (resp.minLedger === undefined) {
     return resp.latestLedger;
   }
-  return isValidPositiveLedger(resp.minLedger) ? resp.minLedger : 0;
+  return isValidLedgerRange(resp.minLedger, resp.latestLedger) ? resp.minLedger : 0;
 }
 
 /**
@@ -444,9 +444,14 @@ export async function fetchContractCode(options: FetchContractCodeOptions): Prom
     );
   }
 
-  cache.set(normalizedHash, wasmBytes);
+  // H9: Only insert into cache AFTER confirming valid ledger range (minLedger <= latestLedger).
+  // A response with latestLedger: 0 or minLedger: 0 or inverted bounds MUST NOT populate the cache!
   const codeMax = isValidPositiveLedger(resp.latestLedger) ? resp.latestLedger : 0;
   const codeMin = resolveResponseMinLedger(resp);
+  if (isValidLedgerRange(codeMin, codeMax)) {
+    cache.set(normalizedHash, wasmBytes);
+  }
+
   return {
     wasmBytes: new Uint8Array(wasmBytes),
     fromCache: false,

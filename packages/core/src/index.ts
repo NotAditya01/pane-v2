@@ -98,6 +98,7 @@ export {
 export {
   DEFAULT_RPC_URLS,
   isValidPositiveLedger,
+  isValidLedgerRange,
   inferRpcUrl,
   createSorobanRpcClient,
 } from './rpc.js';

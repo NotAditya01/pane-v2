@@ -1,6 +1,6 @@
 import { Address, xdr } from '@stellar/stellar-sdk';
 import { hexToBytes } from './bytes.js';
-import { createSorobanRpcClient, isValidPositiveLedger } from './rpc.js';
+import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import { decodeAttestationScVal } from './soroban-attestation.js';
 import type {
   CheckQuorumOptions,
@@ -254,7 +254,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
           ? resp.minLedger
           : 0
         : respMax;
-    if (!isValidPositiveLedger(respMax) || !isValidPositiveLedger(respMin)) {
+    if (!isValidLedgerRange(respMin, respMax)) {
       hasInvalidLedger = true;
     } else {
       if (respMax > latestLedger) {
