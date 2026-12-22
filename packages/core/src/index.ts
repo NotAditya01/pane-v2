@@ -142,5 +142,6 @@ export {
 export { verifyManifest } from './verify-manifest.js';
 export { formatIntent, buildPreview } from './preview.js';
 export type { FormatIntentOptions } from './preview.js';
+export * from './signer.js';
 
 export type * from './types.js';
