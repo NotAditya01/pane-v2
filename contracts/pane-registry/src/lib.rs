@@ -142,6 +142,13 @@ impl PaneRegistry {
         wasm_hash: BytesN<32>,
     ) -> Result<(), RegistryError> {
         curator.require_auth();
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::RotatedTo(curator.clone()))
+        {
+            return Err(RegistryError::AlreadyRotated);
+        }
         Self::revoke_internal(&env, curator, wasm_hash)
     }
 
@@ -241,6 +248,15 @@ impl PaneRegistry {
         descriptor_sha256: BytesN<32>,
     ) -> Result<(), RegistryError> {
         let key = DataKey::RevokedHash(curator, descriptor_sha256);
+        if !env.storage().persistent().has(&key) {
+            return Err(RegistryError::NotFound);
+        }
+        extend_persistent_ttl(&env, &key);
+        Ok(())
+    }
+
+    pub fn bump_rotated_ttl(env: Env, curator: Address) -> Result<(), RegistryError> {
+        let key = DataKey::RotatedTo(curator);
         if !env.storage().persistent().has(&key) {
             return Err(RegistryError::NotFound);
         }

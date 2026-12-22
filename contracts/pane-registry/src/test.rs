@@ -410,3 +410,53 @@ fn permissionless_bump_ttl_and_bump_revoked_ttl() {
     client.bump_revoked_ttl(&curator, &desc_hash);
     assert!(env.auths().is_empty());
 }
+
+#[test]
+fn permissionless_bump_rotated_ttl() {
+    let (env, client) = setup();
+    let old_key = Address::generate(&env);
+    let new_key = Address::generate(&env);
+
+    // Missing rotation pointer returns NotFound
+    assert_eq!(
+        client.try_bump_rotated_ttl(&old_key),
+        Err(Ok(RegistryError::NotFound))
+    );
+
+    // After rotate_key, bump_rotated_ttl succeeds with zero auth required
+    client.rotate_key(&old_key, &new_key);
+    client.bump_rotated_ttl(&old_key);
+    assert!(env.auths().is_empty());
+
+    // Terminal key has no outgoing RotatedTo pointer
+    assert_eq!(
+        client.try_bump_rotated_ttl(&new_key),
+        Err(Ok(RegistryError::NotFound))
+    );
+}
+
+#[test]
+fn revoke_blocked_on_rotated_old_key_while_revoke_rotated_succeeds() {
+    let (env, client) = setup();
+    let old_key = Address::generate(&env);
+    let new_key = Address::generate(&env);
+    let wasm_hash = bytes32(&env, 0xee);
+    let desc_hash = bytes32(&env, 0xff);
+    let uri = String::from_str(&env, "https://pane.dev/descriptors/old-key-blocked.json");
+
+    client.register(&old_key, &wasm_hash, &desc_hash, &uri);
+    client.rotate_key(&old_key, &new_key);
+
+    // Direct revoke() by rotated old_key is blocked with AlreadyRotated
+    assert_eq!(
+        client.try_revoke(&old_key, &wasm_hash),
+        Err(Ok(RegistryError::AlreadyRotated))
+    );
+
+    // Active terminal curator revokes via revoke_rotated()
+    client.revoke_rotated(&old_key, &new_key, &wasm_hash);
+
+    let att = client.get(&wasm_hash, &old_key).expect("attestation preserved");
+    assert!(att.revoked);
+    assert!(client.is_hash_revoked(&old_key, &desc_hash));
+}
