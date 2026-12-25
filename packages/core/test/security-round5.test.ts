@@ -250,7 +250,8 @@ describe('Round 5 Final Edge Cases (H2, H9, H3)', () => {
       ],
     };
 
-    // 1-element vec [100]: index 0 and -1 alias the same element -> MUST withhold verified (unverified)!
+    // 1-element vec [100]: index 0 and -1 alias the same element -> deduplicated cap is 100,
+    // so debit 150 MUST NOT be verified and triggers intent_mismatch alongside INTENT_ALIASED_SPEND_PATH!
     const aliasedRes = await buildPreview({
       xdr: makeBatchTx([100n]),
       networkPassphrase: Networks.TESTNET,
@@ -260,8 +261,9 @@ describe('Round 5 Final Edge Cases (H2, H9, H3)', () => {
       registryContractId: REGISTRY_ID,
       rpcClient: makeSimpleRpc(store, debit150Sim),
     });
-    expect(aliasedRes.status).toBe('unverified');
+    expect(aliasedRes.status).toBe('intent_mismatch');
     expect(aliasedRes.warnings.some((w) => w.code === 'INTENT_ALIASED_SPEND_PATH')).toBe(true);
+    expect(aliasedRes.warnings.some((w) => w.code === 'INTENT_MISMATCH')).toBe(true);
 
     // 2-element vec [100, 50]: index 0 and -1 are distinct -> 100 + 50 = 150 -> verified!
     const distinctRes = await buildPreview({

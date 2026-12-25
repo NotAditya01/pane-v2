@@ -304,18 +304,29 @@ impl PaneRegistry {
     }
 
     pub fn bump_rotated_ttl(env: Env, curator: Address) -> Result<(), RegistryError> {
-        let key = DataKey::RotatedTo(curator.clone());
-        if !env.storage().persistent().has(&key) {
-            return Err(RegistryError::NotFound);
+        let storage = env.storage().persistent();
+        let mut found = false;
+
+        let rot_to_key = DataKey::RotatedTo(curator.clone());
+        if storage.has(&rot_to_key) {
+            extend_persistent_ttl(&env, &rot_to_key);
+            found = true;
         }
-        extend_persistent_ttl(&env, &key);
+
         let rot_at_key = DataKey::RotatedAt(curator.clone());
-        if env.storage().persistent().has(&rot_at_key) {
+        if storage.has(&rot_at_key) {
             extend_persistent_ttl(&env, &rot_at_key);
+            found = true;
         }
+
         let depth_key = DataKey::RotationDepth(curator);
-        if env.storage().persistent().has(&depth_key) {
+        if storage.has(&depth_key) {
             extend_persistent_ttl(&env, &depth_key);
+            found = true;
+        }
+
+        if !found {
+            return Err(RegistryError::NotFound);
         }
         Ok(())
     }

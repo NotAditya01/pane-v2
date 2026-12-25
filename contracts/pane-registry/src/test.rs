@@ -416,21 +416,30 @@ fn permissionless_bump_rotated_ttl() {
     let (env, client) = setup();
     let old_key = Address::generate(&env);
     let new_key = Address::generate(&env);
+    let unrelated_key = Address::generate(&env);
 
-    // Missing rotation pointer returns NotFound
+    // Unrelated key with no rotation entries returns NotFound
+    assert_eq!(
+        client.try_bump_rotated_ttl(&unrelated_key),
+        Err(Ok(RegistryError::NotFound))
+    );
     assert_eq!(
         client.try_bump_rotated_ttl(&old_key),
         Err(Ok(RegistryError::NotFound))
     );
 
-    // After rotate_key, bump_rotated_ttl succeeds with zero auth required
+    // After rotate_key, bump_rotated_ttl succeeds on old_key (RotatedTo + RotatedAt) with zero auth
     client.rotate_key(&old_key, &new_key);
     client.bump_rotated_ttl(&old_key);
     assert!(env.auths().is_empty());
 
-    // Terminal key has no outgoing RotatedTo pointer
+    // Terminal active key (RotationDepth only) also succeeds with zero auth
+    client.bump_rotated_ttl(&new_key);
+    assert!(env.auths().is_empty());
+
+    // Unrelated key still returns NotFound
     assert_eq!(
-        client.try_bump_rotated_ttl(&new_key),
+        client.try_bump_rotated_ttl(&unrelated_key),
         Err(Ok(RegistryError::NotFound))
     );
 }

@@ -868,7 +868,7 @@ function reconcileSpendingIntent(params: {
         severity: 'MEDIUM',
         message: `Multiple role="spend" fields alias the same runtime argument location ${canonicalKey}; withholding verified status.`,
       });
-      return { warnings, intentMismatch, unreconciled };
+      continue;
     }
     seenCanonicalSpendPaths.add(canonicalKey);
 

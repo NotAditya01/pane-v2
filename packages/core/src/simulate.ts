@@ -43,6 +43,21 @@ type ParsedLedgerEntryData =
   | { state: 'ok'; data: xdr.LedgerEntryData }
   | { state: 'malformed' };
 
+function isValidRestorePreamble(
+  value: unknown,
+): value is { minResourceFee: string; transactionData: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    Object.prototype.hasOwnProperty.call(candidate, 'minResourceFee') &&
+    Object.prototype.hasOwnProperty.call(candidate, 'transactionData') &&
+    typeof candidate.minResourceFee === 'string' &&
+    typeof candidate.transactionData === 'string'
+  );
+}
+
 function parseLedgerEntryDataStrict(
   b64: string | null | undefined,
 ): ParsedLedgerEntryData {
@@ -809,17 +824,19 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       message: `Simulation "error" field must be a string when present, got ${typeof sim.error}.`,
     });
   }
-  if (
-    sim.restorePreamble !== undefined &&
-    (!sim.restorePreamble ||
-      typeof sim.restorePreamble !== 'object' ||
-      Array.isArray(sim.restorePreamble))
-  ) {
+  const validRestorePreamble = isValidRestorePreamble(sim.restorePreamble)
+    ? {
+        minResourceFee: sim.restorePreamble.minResourceFee,
+        transactionData: sim.restorePreamble.transactionData,
+      }
+    : undefined;
+  if (sim.restorePreamble !== undefined && !validRestorePreamble) {
     optionalFieldsMalformed = true;
     warnings.push({
       code: 'MALFORMED_SIMULATION_XDR',
       severity: 'HIGH',
-      message: 'Simulation "restorePreamble" field must be a plain object when present.',
+      message:
+        'Simulation "restorePreamble" field must be an object with string "minResourceFee" and "transactionData" fields when present.',
     });
   }
   if (sim.minResourceFee !== undefined && typeof sim.minResourceFee !== 'string') {
@@ -883,10 +900,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       rawStateChangeCount: Array.isArray(sim.stateChanges) ? sim.stateChanges.length : 0,
       authTree: originalAuthNodes,
       events: [],
-      restorePreamble:
-        sim.restorePreamble && typeof sim.restorePreamble === 'object' && !Array.isArray(sim.restorePreamble)
-          ? sim.restorePreamble
-          : undefined,
+      restorePreamble: validRestorePreamble,
       unexpectedCalls,
       warnings: [
         ...warnings,
@@ -896,6 +910,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
           message: `Soroban simulation failed: ${sim.error}`,
         },
       ],
+      malformedEvidence: optionalFieldsMalformed ? true : undefined,
       hasExecutionResults: false,
       error: sim.error,
     };
@@ -914,18 +929,12 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     });
   }
 
-  // 1. Check restorePreamble (only if valid plain object)
-  const validRestorePreamble =
-    sim.restorePreamble &&
-    typeof sim.restorePreamble === 'object' &&
-    !Array.isArray(sim.restorePreamble)
-      ? sim.restorePreamble
-      : undefined;
+  // 1. Check restorePreamble (only if valid object with string minResourceFee & transactionData)
   if (validRestorePreamble) {
     warnings.push({
       code: 'RESTORE_PREAMBLE_REQUIRED',
       severity: 'MEDIUM',
-      message: `Transaction requires archived state restoration (minResourceFee: ${String(validRestorePreamble.minResourceFee)}). Re-simulate before signing.`,
+      message: `Transaction requires archived state restoration (minResourceFee: ${validRestorePreamble.minResourceFee}). Re-simulate before signing.`,
       details: { minResourceFee: validRestorePreamble.minResourceFee },
     });
   }
