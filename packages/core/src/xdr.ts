@@ -17,6 +17,7 @@ import type {
   Sep48Spec,
   Sep48StructSpec,
   Sep48Type,
+  SkippedOperation,
 } from './types.js';
 import { isTupleStruct } from './validator.js';
 
@@ -153,7 +154,7 @@ function decodeAuthorizedInvocation(
   if (fn.type === 'sorobanAuthorizedFunctionTypeCreateContractV2HostFn') {
     return {
       functionType: 'CREATE_CONTRACT_V2',
-      args: [],
+      args: decodeRawArgs(fn.createContractV2HostFn.constructorArgs),
       subInvocations,
     };
   }
@@ -169,9 +170,9 @@ function decodeAuthEntries(
   entries: readonly xdr.SorobanAuthorizationEntry[],
   opEffectiveSource: string,
   opHasExplicitSource: boolean,
-  hostContractFn: xdr.InvokeContractArgs,
+  hostContractFn?: xdr.InvokeContractArgs,
 ): DecodedAuthEntry[] {
-  const hostContractFnXdr = hostContractFn.toXdr('base64');
+  const hostContractFnXdr = hostContractFn?.toXdr('base64');
 
   return entries.map((entry) => {
     const creds = entry.credentials;
@@ -212,6 +213,7 @@ function decodeAuthEntries(
     // §5.2 omittable check
     let omittable = false;
     if (
+      hostContractFnXdr !== undefined &&
       credentialsKind === 'SOROBAN_CREDENTIALS_SOURCE_ACCOUNT' &&
       !opHasExplicitSource &&
       rootInvXdr.subInvocations.length === 0 &&
@@ -236,24 +238,43 @@ function decodeAuthEntries(
 function decodeOperations(
   ops: readonly xdr.Operation[],
   txSourceAccount: string,
-): DecodedInvokeOperation[] {
-  const result: DecodedInvokeOperation[] = [];
+): { operations: DecodedInvokeOperation[]; skippedOperations: SkippedOperation[] } {
+  const operations: DecodedInvokeOperation[] = [];
+  const skippedOperations: SkippedOperation[] = [];
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i]!;
     const body = op.body;
     if (body.type !== 'invokeHostFunction') {
-      continue;
-    }
-    const invokeOp = body.invokeHostFunctionOp;
-    const hostFn = invokeOp.hostFunction;
-    if (hostFn.type !== 'hostFunctionTypeInvokeContract') {
+      skippedOperations.push({
+        operationIndex: i,
+        kind: body.type,
+        reason: `Unsupported classic Stellar operation "${body.type}".`,
+      });
       continue;
     }
 
     const opSourceMux = op.sourceAccount;
     const opSource = opSourceMux ? muxedAccountToBaseAddress(opSourceMux) : undefined;
     const effectiveSource = opSource ?? txSourceAccount;
+
+    const invokeOp = body.invokeHostFunctionOp;
+    const hostFn = invokeOp.hostFunction;
+    if (hostFn.type !== 'hostFunctionTypeInvokeContract') {
+      const authEntries = decodeAuthEntries(
+        invokeOp.auth,
+        effectiveSource,
+        opSource !== undefined,
+        undefined,
+      );
+      skippedOperations.push({
+        operationIndex: i,
+        kind: hostFn.type,
+        reason: `Unsupported Soroban host function "${hostFn.type}".`,
+        authEntries,
+      });
+      continue;
+    }
 
     const invokeContract = hostFn.invokeContract;
     const contractId = scAddressToStrKey(invokeContract.contractAddress);
@@ -266,7 +287,7 @@ function decodeOperations(
       invokeContract,
     );
 
-    result.push({
+    operations.push({
       operationIndex: i,
       operationSource: opSource,
       effectiveSource,
@@ -277,7 +298,7 @@ function decodeOperations(
     });
   }
 
-  return result;
+  return { operations, skippedOperations };
 }
 
 /**
@@ -291,29 +312,44 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
     throw new Error('Empty XDR input.');
   }
 
-  // First try TransactionEnvelope
+  // First try TransactionEnvelope (only envelope XDR parsing falls through to HashIdPreimage)
+  let env: xdr.TransactionEnvelope | null = null;
   try {
-    const env = xdr.TransactionEnvelope.fromXdr(trimmed, 'base64');
+    env = xdr.TransactionEnvelope.fromXdr(trimmed, 'base64');
+  } catch {
+    // Fall through to try HashIdPreimage
+  }
 
+  if (env !== null) {
     if (env.type === 'envelopeTypeTxV0') {
       const txV0 = env.v0.tx;
       const sourceAccount = StrKey.encodeEd25519PublicKey(
         txV0.sourceAccountEd25519.toBytes(),
       );
+      const { operations, skippedOperations } = decodeOperations(
+        txV0.operations,
+        sourceAccount,
+      );
       return {
         kind: 'TX_V0',
         sourceAccount,
-        operations: decodeOperations(txV0.operations, sourceAccount),
+        operations,
+        ...(skippedOperations.length > 0 ? { skippedOperations } : {}),
       };
     }
 
     if (env.type === 'envelopeTypeTx') {
       const txV1 = env.v1.tx;
       const sourceAccount = muxedAccountToBaseAddress(txV1.sourceAccount);
+      const { operations, skippedOperations } = decodeOperations(
+        txV1.operations,
+        sourceAccount,
+      );
       return {
         kind: 'TX_V1',
         sourceAccount,
-        operations: decodeOperations(txV1.operations, sourceAccount),
+        operations,
+        ...(skippedOperations.length > 0 ? { skippedOperations } : {}),
       };
     }
 
@@ -323,15 +359,20 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
       const innerTx = feeBumpTx.innerTx.v1.tx;
       // §5.2: For a fee-bump transaction, the inner transaction's source is used, NOT the fee source!
       const innerSourceAccount = muxedAccountToBaseAddress(innerTx.sourceAccount);
+      const { operations, skippedOperations } = decodeOperations(
+        innerTx.operations,
+        innerSourceAccount,
+      );
       return {
         kind: 'FEE_BUMP',
         sourceAccount: innerSourceAccount,
         feeSourceAccount,
-        operations: decodeOperations(innerTx.operations, innerSourceAccount),
+        operations,
+        ...(skippedOperations.length > 0 ? { skippedOperations } : {}),
       };
     }
-  } catch {
-    // Fall through to try HashIdPreimage
+
+    throw new Error(`Unsupported TransactionEnvelope type: ${(env as { type: string }).type}`);
   }
 
   // Try SEP-43 HashIDPreimage
@@ -414,6 +455,12 @@ export function extractValueAtPath(
 
   for (const seg of rest) {
     if (typeof seg === 'number') {
+      if (!Number.isInteger(seg) || seg < -2147483648 || seg > 2147483647) {
+        return {
+          status: 'error',
+          reason: `Path index ${seg} must be a 32-bit signed integer.`,
+        };
+      }
       if (currentVal.type !== 'scvVec') {
         return {
           status: 'error',
@@ -450,7 +497,9 @@ export function extractValueAtPath(
         currentVal = vec[idx]!;
         currentType = currentType.valueTypes[idx]!;
       } else if (currentType.kind === 'udt') {
-        const st = structs[currentType.name];
+        const st = Object.hasOwn(structs, currentType.name)
+          ? structs[currentType.name]
+          : undefined;
         if (!st || !isTupleStruct(st)) {
           return {
             status: 'error',
@@ -491,7 +540,9 @@ export function extractValueAtPath(
           reason: `Expected struct UDT for member "${seg}", got "${currentType.kind}".`,
         };
       }
-      const st = structs[currentType.name];
+      const st = Object.hasOwn(structs, currentType.name)
+        ? structs[currentType.name]
+        : undefined;
       if (!st || isTupleStruct(st)) {
         return {
           status: 'error',

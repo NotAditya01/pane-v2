@@ -73,6 +73,34 @@ function normalizeSep48Spec(spec: Sep48Spec | xdr.ScSpecEntry[] | undefined): Se
   return Array.isArray(spec) ? parseSep48Entries(spec) : spec;
 }
 
+function trustSeverityRank(state: AttestationVerificationResult['state']): number {
+  switch (state) {
+    case 'REVOKED_DESCRIPTOR':
+      return 5;
+    case 'DESCRIPTOR_HASH_MISMATCH':
+      return 4;
+    case 'ATTESTED_UNTRUSTED_CURATOR':
+      return 3;
+    case 'UNATTESTED_DESCRIPTOR':
+      return 2;
+    case 'TRUSTED_ATTESTATION':
+      return 1;
+  }
+}
+
+function pickWorseTrust(
+  current: AttestationVerificationResult | undefined,
+  next: AttestationVerificationResult | undefined,
+): AttestationVerificationResult | undefined {
+  if (!next) return current;
+  if (!current) return next;
+  return trustSeverityRank(next.state) > trustSeverityRank(current.state) ? next : current;
+}
+
+interface TrustAccumulator {
+  trust?: AttestationVerificationResult;
+}
+
 function findRawDescriptorForWasm(
   wasmHash: string,
   descriptors: DescribeOptions['descriptors'],
@@ -81,7 +109,17 @@ function findRawDescriptorForWasm(
   const target = wasmHash.toLowerCase();
 
   if (!Array.isArray(descriptors)) {
-    return descriptors[wasmHash] ?? descriptors[target] ?? null;
+    const rawJson = Object.hasOwn(descriptors, wasmHash)
+      ? descriptors[wasmHash]
+      : Object.hasOwn(descriptors, target)
+        ? descriptors[target]
+        : undefined;
+    if (typeof rawJson !== 'string') return null;
+    const res = validateDescriptor(rawJson);
+    if (res.document?.wasm_hashes.some((h) => h.toLowerCase() === target)) {
+      return rawJson;
+    }
+    return null;
   }
 
   for (const rawJson of descriptors) {
@@ -343,9 +381,9 @@ async function renderInvocationWithDescriptor(params: {
     const lastSeg = field.path[field.path.length - 1];
     if (typeof lastSeg === 'string' && EXPIRY_FIELD_NAMES.has(lastSeg)) {
       const ledgerVal = scValToBigIntSafe(extracted.value);
-      if (ledgerVal !== null && ledgerVal <= BigInt(Number.MAX_SAFE_INTEGER)) {
+      if (ledgerVal !== null) {
         const flag = checkDistantExpiryFlag(
-          Number(ledgerVal),
+          ledgerVal,
           opts.currentLedger,
           expiryThreshold,
           { source: 'field', label: field.label },
@@ -472,7 +510,7 @@ async function renderInvocationWithDescriptor(params: {
       formattedValue = amountRes.formatted;
       unscaled = amountRes.unscaled;
 
-      if (opts.reflector?.enabled && tokenMeta && !unscaled) {
+      if (opts.reflector?.enabled && tokenMeta && !unscaled && !tokenMeta.unverified) {
         usdEstimate = await getReflectorUsdEstimate(
           tokenMeta.symbol,
           amountVal,
@@ -610,6 +648,7 @@ async function describeAuthNode(
   forceRawDueToLegacyRoot: boolean,
   opts: DescribeOptions,
   riskFlags: RiskFlag[],
+  trustAcc?: TrustAccumulator,
 ): Promise<DescribedAuthNode> {
   const networkPassphrase = opts.networkPassphrase ?? Networks.TESTNET;
 
@@ -666,6 +705,9 @@ async function describeAuthNode(
         opts,
         riskFlags,
       );
+      if (trustAcc) {
+        trustAcc.trust = pickWorseTrust(trustAcc.trust, resolved.trust);
+      }
       if (resolved.ctx) {
         fnDesc = resolved.ctx.fnDescriptor;
         fnSpec = resolved.ctx.fnSpec;
@@ -801,6 +843,7 @@ async function describeAuthNode(
         forceRawDueToLegacyRoot,
         opts,
         riskFlags,
+        trustAcc,
       ),
     );
   }
@@ -815,6 +858,7 @@ async function describeAuthEntry(
   entry: DecodedAuthEntry,
   opts: DescribeOptions,
   riskFlags: RiskFlag[],
+  trustAcc?: TrustAccumulator,
 ): Promise<DescribedAuthEntry> {
   const expiryThreshold = opts.distantExpiryLedgers ?? DEFAULT_DISTANT_EXPIRY_LEDGERS;
 
@@ -835,6 +879,7 @@ async function describeAuthEntry(
     false,
     opts,
     riskFlags,
+    trustAcc,
   );
 
   let finalRoot = rootEvaluated;
@@ -854,7 +899,7 @@ async function describeAuthEntry(
       const rawSubs: DescribedAuthNode[] = [];
       for (const sub of entry.rootInvocation.subInvocations) {
         rawSubs.push(
-          await describeAuthNode(sub, entry.authorizer, true, opts, riskFlags),
+          await describeAuthNode(sub, entry.authorizer, true, opts, riskFlags, trustAcc),
         );
       }
       finalRoot = {
@@ -888,7 +933,7 @@ export async function describe(
   const riskFlags: RiskFlag[] = [];
   const invocations: DescribedInvocation[] = [];
   const authEntries: DescribedAuthEntry[] = [];
-  let primaryTrust: AttestationVerificationResult | undefined;
+  const trustAcc: TrustAccumulator = {};
 
   const networkPassphrase = opts.networkPassphrase ?? Networks.TESTNET;
   const expiryThreshold = opts.distantExpiryLedgers ?? DEFAULT_DISTANT_EXPIRY_LEDGERS;
@@ -920,6 +965,7 @@ export async function describe(
       pre.isLegacy,
       opts,
       riskFlags,
+      trustAcc,
     );
 
     authEntries.push({
@@ -938,6 +984,7 @@ export async function describe(
       envelopeKind: decoded.kind,
       invocations,
       authEntries,
+      trust: trustAcc.trust,
       riskFlags: dedupeRiskFlags(riskFlags),
       raw: decoded,
     };
@@ -975,9 +1022,7 @@ export async function describe(
         opts,
         riskFlags,
       );
-      if (resolved.trust && !primaryTrust) {
-        primaryTrust = resolved.trust;
-      }
+      trustAcc.trust = pickWorseTrust(trustAcc.trust, resolved.trust);
 
       if (resolved.ctx) {
         const described = await renderInvocationWithDescriptor({
@@ -1009,7 +1054,7 @@ export async function describe(
     }
 
     for (const authEntry of op.authEntries) {
-      authEntries.push(await describeAuthEntry(authEntry, opts, riskFlags));
+      authEntries.push(await describeAuthEntry(authEntry, opts, riskFlags, trustAcc));
     }
   }
 
@@ -1020,7 +1065,7 @@ export async function describe(
     feeSourceAccount: decoded.feeSourceAccount,
     invocations,
     authEntries,
-    trust: primaryTrust,
+    trust: trustAcc.trust,
     riskFlags: dedupeRiskFlags(riskFlags),
     raw: decoded,
   };

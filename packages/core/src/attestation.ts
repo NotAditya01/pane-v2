@@ -5,6 +5,7 @@ import type {
 } from './types.js';
 
 export const DEFAULT_ATTESTATION_CACHE_TTL_MS = 12_000; // 10-15s per brief
+export const DEFAULT_ATTESTATION_CACHE_MAX_ENTRIES = 1024;
 
 interface CacheEntry {
   expiresAt: number;
@@ -16,9 +17,36 @@ interface CacheEntry {
  * are reflected immediately when `skipCache: true` or after the 10-15s TTL.
  */
 export class AttestationCache {
+  private readonly maxEntries: number;
   private readonly store = new Map<string, CacheEntry>();
   /** M7: Provider-owned WeakMap stores so short-lived providers are garbage-collected cleanly. */
   private providerStores = new WeakMap<AttestationProvider, Map<string, CacheEntry>>();
+
+  constructor(maxEntries: number = DEFAULT_ATTESTATION_CACHE_MAX_ENTRIES) {
+    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError('AttestationCache maxEntries must be a positive integer');
+    }
+    this.maxEntries = maxEntries;
+  }
+
+  private enforceMapCapacity(map: Map<string, CacheEntry>, key: string, now: number): void {
+    if (map.has(key)) {
+      map.delete(key);
+      return;
+    }
+    if (map.size >= this.maxEntries) {
+      for (const [k, entry] of map) {
+        if (now >= entry.expiresAt) {
+          map.delete(k);
+        }
+      }
+    }
+    while (map.size >= this.maxEntries) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
 
   get(key: string, now: number = Date.now()): AttestationVerificationResult | null {
     const entry = this.store.get(key);
@@ -36,6 +64,7 @@ export class AttestationCache {
     ttlMs: number = DEFAULT_ATTESTATION_CACHE_TTL_MS,
     now: number = Date.now(),
   ): void {
+    this.enforceMapCapacity(this.store, key, now);
     this.store.set(key, {
       expiresAt: now + ttlMs,
       result: { ...result, fromCache: false },
@@ -70,6 +99,7 @@ export class AttestationCache {
       map = new Map<string, CacheEntry>();
       this.providerStores.set(provider, map);
     }
+    this.enforceMapCapacity(map, key, now);
     map.set(key, {
       expiresAt: now + ttlMs,
       result: { ...result, fromCache: false },

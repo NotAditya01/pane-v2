@@ -754,7 +754,10 @@ function mapScSpecTypeDef(typeDef: xdr.ScSpecTypeDef): Sep48Type {
  */
 export function parseSep48Entries(entries: xdr.ScSpecEntry[]): Sep48Spec {
   const functions: Sep48Spec['functions'] = [];
-  const structs: Record<string, Sep48StructSpec> = {};
+  const structs: Record<string, Sep48StructSpec> = Object.create(null) as Record<
+    string,
+    Sep48StructSpec
+  >;
 
   for (const entry of entries) {
     if (entry.type === 'scSpecEntryFunctionV0') {
@@ -872,7 +875,9 @@ export function resolveSpecPath(
         continue;
       }
       if (current.kind === 'udt') {
-        const structSpec = structs[current.name];
+        const structSpec = Object.hasOwn(structs, current.name)
+          ? structs[current.name]
+          : undefined;
         if (structSpec && isTupleStruct(structSpec)) {
           const arity = structSpec.fields.length;
           const resolvedIdx = seg < 0 ? arity + seg : seg;
@@ -904,7 +909,9 @@ export function resolveSpecPath(
           },
         };
       }
-      const structSpec = structs[current.name];
+      const structSpec = Object.hasOwn(structs, current.name)
+        ? structs[current.name]
+        : undefined;
       if (!structSpec) {
         return {
           error: {
@@ -1067,7 +1074,10 @@ export function validateDescriptor(
   sep48Spec?: Sep48Spec | xdr.ScSpecEntry[],
 ): ValidationResult {
   const issues: ValidationIssue[] = [];
-  const functionValidity: Record<string, boolean> = {};
+  const functionValidity: Record<string, boolean> = Object.create(null) as Record<
+    string,
+    boolean
+  >;
 
   // Layer 1
   const parsed = parseJsonStrict(rawJson);

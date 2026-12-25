@@ -114,7 +114,13 @@ export function formatAmount(
   token?: Pick<TokenMetadata, 'contractId' | 'symbol' | 'decimals' | 'issuer' | 'isNative' | 'source'> | null,
   options?: { groupThousands?: boolean },
 ): FormattedAmountResult {
-  if (!token || token.decimals === undefined || token.decimals < 0 || token.decimals > MAX_DECIMALS) {
+  if (
+    !token ||
+    token.decimals === undefined ||
+    !Number.isInteger(token.decimals) ||
+    token.decimals < 0 ||
+    token.decimals > MAX_DECIMALS
+  ) {
     const rawStr = value.toString(10);
     if (token?.symbol) {
       const safeSymbol = sanitizeTokenSymbol(token.symbol);

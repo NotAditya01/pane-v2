@@ -106,6 +106,9 @@ export async function getReflectorUsdEstimate(
 
   const maxAgeSeconds = opts?.maxAgeSeconds ?? DEFAULT_REFLECTOR_MAX_AGE_SECONDS;
   const nowSeconds = opts?.nowSeconds ?? Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(nowSeconds) || !Number.isFinite(maxAgeSeconds) || maxAgeSeconds < 0) {
+    return null;
+  }
 
   let priceData: ReflectorPriceData | null = null;
   try {
@@ -126,7 +129,13 @@ export async function getReflectorUsdEstimate(
   }
 
   if (!priceData) return null;
-  if (priceData.price < 0n || !Number.isInteger(priceData.decimals) || priceData.decimals < 0) {
+  if (
+    priceData.price < 0n ||
+    !Number.isInteger(priceData.decimals) ||
+    priceData.decimals < 0 ||
+    priceData.decimals > 38 ||
+    !Number.isFinite(priceData.timestamp)
+  ) {
     return null;
   }
   // Reject stale or future-skewed timestamps

@@ -53,6 +53,7 @@ export {
 export type { CuratedAssetDefinition, TokenResolutionResult } from './sac.js';
 export {
   AttestationCache,
+  DEFAULT_ATTESTATION_CACHE_MAX_ENTRIES,
   DEFAULT_ATTESTATION_CACHE_TTL_MS,
   defaultAttestationCache,
   verifyAttestation,

@@ -539,3 +539,73 @@ fn rotate_key_blocks_appending_ninth_hop_and_allows_exact_eight_hops() {
     assert!(att.revoked);
     assert!(client.is_hash_revoked(&keys[0], &desc_hash));
 }
+
+#[test]
+fn write_and_bump_entrypoints_extend_contract_instance_ttl() {
+    use soroban_sdk::testutils::storage::Instance as _;
+
+    let (env, client) = setup();
+    let get_instance_ttl = |env: &Env, client: &PaneRegistryClient| -> u32 {
+        env.as_contract(&client.address, || env.storage().instance().get_ttl())
+    };
+    let expected_bump = PERSISTENT_BUMP_AMOUNT.min(env.storage().max_ttl());
+
+    let curator = Address::generate(&env);
+    let new_curator = Address::generate(&env);
+    let unknown_curator = Address::generate(&env);
+    let wasm_hash = bytes32(&env, 0xa1);
+    let desc_hash = bytes32(&env, 0xb2);
+    let uri = String::from_str(&env, "https://pane.dev/descriptors/instance-ttl.json");
+
+    // 1. register extends instance TTL
+    env.ledger().set_sequence_number(100);
+    client.register(&curator, &wasm_hash, &desc_hash, &uri);
+    assert_eq!(get_instance_ttl(&env, &client), expected_bump);
+
+    // 2. bump_ttl extends instance TTL (permissionless)
+    env.ledger().set_sequence_number(100 + expected_bump - 10);
+    assert_eq!(get_instance_ttl(&env, &client), 10);
+    client.bump_ttl(&wasm_hash, &curator);
+    assert!(env.auths().is_empty());
+    assert_eq!(get_instance_ttl(&env, &client), expected_bump);
+
+    // 3. revoke (via revoke_internal) extends instance TTL
+    let seq_after_bump = env.ledger().sequence();
+    env.ledger()
+        .set_sequence_number(seq_after_bump + expected_bump - 10);
+    assert_eq!(get_instance_ttl(&env, &client), 10);
+    client.revoke(&curator, &wasm_hash);
+    assert_eq!(get_instance_ttl(&env, &client), expected_bump);
+
+    // 4. bump_revoked_ttl extends instance TTL (permissionless)
+    let seq_after_revoke = env.ledger().sequence();
+    env.ledger()
+        .set_sequence_number(seq_after_revoke + expected_bump - 10);
+    assert_eq!(get_instance_ttl(&env, &client), 10);
+    client.bump_revoked_ttl(&curator, &desc_hash);
+    assert!(env.auths().is_empty());
+    assert_eq!(get_instance_ttl(&env, &client), expected_bump);
+
+    // 5. rotate_key extends instance TTL
+    let seq_after_rev_bump = env.ledger().sequence();
+    env.ledger()
+        .set_sequence_number(seq_after_rev_bump + expected_bump - 10);
+    assert_eq!(get_instance_ttl(&env, &client), 10);
+    client.rotate_key(&curator, &new_curator);
+    assert_eq!(get_instance_ttl(&env, &client), expected_bump);
+
+    // 6. bump_rotated_ttl extends instance TTL on known curator, and does NOT bump on NotFound
+    let seq_after_rot = env.ledger().sequence();
+    env.ledger()
+        .set_sequence_number(seq_after_rot + expected_bump - 10);
+    assert_eq!(get_instance_ttl(&env, &client), 10);
+    assert_eq!(
+        client.try_bump_rotated_ttl(&unknown_curator),
+        Err(Ok(RegistryError::NotFound))
+    );
+    assert_eq!(get_instance_ttl(&env, &client), 10);
+
+    client.bump_rotated_ttl(&curator);
+    assert!(env.auths().is_empty());
+    assert_eq!(get_instance_ttl(&env, &client), expected_bump);
+}

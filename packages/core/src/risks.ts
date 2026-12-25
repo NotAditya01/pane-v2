@@ -18,10 +18,17 @@ export function isInfiniteAllowance(amount: bigint): boolean {
 }
 
 export function isDistantExpiryLedger(
-  expirationLedger: number,
+  expirationLedger: number | bigint,
   currentLedger: number,
   thresholdLedgers: number = DEFAULT_DISTANT_EXPIRY_LEDGERS,
 ): boolean {
+  if (typeof expirationLedger === 'bigint') {
+    if (!Number.isFinite(currentLedger) || !Number.isFinite(thresholdLedgers)) {
+      return false;
+    }
+    const base = BigInt(Math.trunc(currentLedger)) + BigInt(Math.trunc(thresholdLedgers));
+    return expirationLedger > base;
+  }
   return expirationLedger > currentLedger + thresholdLedgers;
 }
 
@@ -44,7 +51,7 @@ export function checkInfiniteAllowanceFlag(
 }
 
 export function checkDistantExpiryFlag(
-  expirationLedger: number,
+  expirationLedger: number | bigint,
   currentLedger: number | undefined,
   thresholdLedgers: number = DEFAULT_DISTANT_EXPIRY_LEDGERS,
   context?: { source: 'credentials' | 'field'; label?: string },
@@ -52,6 +59,33 @@ export function checkDistantExpiryFlag(
   if (currentLedger === undefined) return null;
   if (!isDistantExpiryLedger(expirationLedger, currentLedger, thresholdLedgers)) {
     return null;
+  }
+  if (typeof expirationLedger === 'bigint') {
+    const currentBig = BigInt(Math.trunc(currentLedger));
+    const deltaBig = expirationLedger - currentBig;
+    const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+    const minSafe = BigInt(Number.MIN_SAFE_INTEGER);
+    const expDetail: number | string =
+      expirationLedger >= minSafe && expirationLedger <= maxSafe
+        ? Number(expirationLedger)
+        : expirationLedger.toString(10);
+    const deltaDetail: number | string =
+      deltaBig >= minSafe && deltaBig <= maxSafe
+        ? Number(deltaBig)
+        : deltaBig.toString(10);
+    return makeRiskFlag(
+      'DISTANT_EXPIRY',
+      'MEDIUM',
+      `Expiration ledger ${expirationLedger.toString(10)} is ${deltaBig.toString(10)} ledgers beyond current ledger ${currentLedger} (threshold ${thresholdLedgers}).`,
+      {
+        expirationLedger: expDetail,
+        currentLedger,
+        deltaLedgers: deltaDetail,
+        thresholdLedgers,
+        source: context?.source,
+        label: context?.label,
+      },
+    );
   }
   const delta = expirationLedger - currentLedger;
   return makeRiskFlag(
@@ -151,14 +185,38 @@ export function descriptorHashMismatchFlag(details: {
   );
 }
 
+function canonicalizeForKey(value: unknown): unknown {
+  if (typeof value === 'bigint') {
+    return { $bigint: value.toString(10) };
+  }
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeForKey);
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sortedKeys = Object.keys(record).sort();
+    const out: Record<string, unknown> = {};
+    for (const k of sortedKeys) {
+      const v = record[k];
+      if (v !== undefined) {
+        out[k] = canonicalizeForKey(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
- * Deduplicates risk flags by (code, message) while preserving insertion order.
+ * Deduplicates risk flags by (code, message, canonical details) while preserving insertion order.
  */
 export function dedupeRiskFlags(flags: RiskFlag[]): RiskFlag[] {
   const seen = new Set<string>();
   const out: RiskFlag[] = [];
   for (const flag of flags) {
-    const key = `${flag.code}::${flag.message}`;
+    const detailsKey =
+      flag.details !== undefined ? JSON.stringify(canonicalizeForKey(flag.details)) : '';
+    const key = `${flag.code}::${flag.message}::${detailsKey}`;
     if (!seen.has(key)) {
       seen.add(key);
       out.push(flag);

@@ -960,6 +960,23 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   const raw = decodeXdr(txXdr);
   const warnings: PaneWarning[] = [];
 
+  const hasSkippedOperations = Boolean(raw.skippedOperations && raw.skippedOperations.length > 0);
+  if (raw.skippedOperations && raw.skippedOperations.length > 0) {
+    for (const skipped of raw.skippedOperations) {
+      warnings.push({
+        code: 'UNSUPPORTED_OPERATION',
+        severity: 'HIGH',
+        message: `Operation #${skipped.operationIndex} (${skipped.kind}) is not a supported InvokeContract operation and cannot be clear-signed: ${skipped.reason}`,
+        details: {
+          operationIndex: skipped.operationIndex,
+          kind: skipped.kind,
+          reason: skipped.reason,
+          authEntryCount: skipped.authEntries?.length ?? 0,
+        },
+      });
+    }
+  }
+
   const firstOp = raw.operations[0];
   const primaryContractId =
     firstOp?.contractId ?? raw.preimageAuth?.invocation.contractId;
@@ -1358,6 +1375,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   ) {
     status = 'stale';
   } else if (
+    !hasSkippedOperations &&
     ledgerProvenanceValid &&
     !unreconciledSpending &&
     simulationSufficientForVerified &&

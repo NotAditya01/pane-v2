@@ -17,6 +17,13 @@ fn extend_persistent_ttl(env: &Env, key: &DataKey) {
     env.storage().persistent().extend_ttl(key, threshold, bump);
 }
 
+fn extend_instance_ttl(env: &Env) {
+    let max_ttl = env.storage().max_ttl();
+    let bump = PERSISTENT_BUMP_AMOUNT.min(max_ttl);
+    let threshold = PERSISTENT_LIFETIME_THRESHOLD.min(bump);
+    env.storage().instance().extend_ttl(threshold, bump);
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Attestation {
@@ -133,6 +140,7 @@ impl PaneRegistry {
         let storage = env.storage().persistent();
         storage.set(&key, &attestation);
         extend_persistent_ttl(&env, &key);
+        extend_instance_ttl(&env);
 
         RegisterEvent {
             wasm_hash,
@@ -210,6 +218,7 @@ impl PaneRegistry {
         let rot_at_key = DataKey::RotatedAt(old_key.clone());
         storage.set(&rot_at_key, &ledger);
         extend_persistent_ttl(&env, &rot_at_key);
+        extend_instance_ttl(&env);
 
         // Propagate updated incoming ancestor depth along the forward chain (bounded <= 8 hops).
         let mut node = new_key.clone();
@@ -287,6 +296,7 @@ impl PaneRegistry {
             return Err(RegistryError::NotFound);
         }
         extend_persistent_ttl(&env, &key);
+        extend_instance_ttl(&env);
         Ok(())
     }
 
@@ -300,6 +310,7 @@ impl PaneRegistry {
             return Err(RegistryError::NotFound);
         }
         extend_persistent_ttl(&env, &key);
+        extend_instance_ttl(&env);
         Ok(())
     }
 
@@ -328,6 +339,7 @@ impl PaneRegistry {
         if !found {
             return Err(RegistryError::NotFound);
         }
+        extend_instance_ttl(&env);
         Ok(())
     }
 
@@ -365,6 +377,7 @@ impl PaneRegistry {
 
         extend_persistent_ttl(env, &key);
         extend_persistent_ttl(env, &revoked_key);
+        extend_instance_ttl(env);
 
         RevokeEvent {
             wasm_hash,

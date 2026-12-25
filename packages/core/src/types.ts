@@ -256,6 +256,13 @@ export interface DecodedInvokeOperation {
   authEntries: DecodedAuthEntry[];
 }
 
+export interface SkippedOperation {
+  operationIndex: number;
+  kind: string;
+  reason: string;
+  authEntries?: DecodedAuthEntry[];
+}
+
 export interface DecodedXdrPayload {
   kind: DecodedEnvelopeKind;
   /** For FEE_BUMP, this is the INNER transaction source account (§5.2). */
@@ -263,6 +270,7 @@ export interface DecodedXdrPayload {
   /** For FEE_BUMP, the fee source account (kept separate from inner source). */
   feeSourceAccount?: string;
   operations: DecodedInvokeOperation[];
+  skippedOperations?: SkippedOperation[];
   /** Populated for SEP-43 HashIDPreimage single-entry signing. */
   preimageAuth?: {
     preimageType: string;
