@@ -119,7 +119,7 @@ describe('pane-check CLI', () => {
       });
       expect(res.exitCode).toBe(0);
       const report = JSON.parse(res.stdout) as HashReport;
-      expect(report.count).toBe(4);
+      expect(report.count).toBe(8);
       for (const file of report.files) {
         expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
       }
@@ -154,8 +154,8 @@ describe('pane-check CLI', () => {
       expect(report.command).toBe('validate');
       expect(report.ok).toBe(true);
       expect(report.strict).toBe(true);
-      expect(report.summary.total).toBe(4);
-      expect(report.summary.passed).toBe(4);
+      expect(report.summary.total).toBe(8);
+      expect(report.summary.passed).toBe(8);
       expect(report.summary.failed).toBe(0);
       expect(report.summary.warnings).toBe(0);
 
@@ -164,7 +164,7 @@ describe('pane-check CLI', () => {
       });
       expect(dirRes.exitCode).toBe(0);
       const dirReport = JSON.parse(dirRes.stdout) as ValidateReport;
-      expect(dirReport.summary.total).toBe(4);
+      expect(dirReport.summary.total).toBe(8);
     });
 
     it('exits 1 on invalid JSON syntax and emits clean --json report', async () => {
@@ -625,7 +625,7 @@ describe('pane-check CLI', () => {
       );
       const report = JSON.parse(stdout) as ValidateReport;
       expect(report.ok).toBe(true);
-      expect(report.summary.total).toBe(4);
+      expect(report.summary.total).toBe(8);
     });
 
     it('returns exit code 2 for missing file and missing --contract', () => {
