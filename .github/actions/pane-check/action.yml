@@ -1,0 +1,147 @@
+name: 'Pane Check'
+description: 'Validate Stellar Contract Display Descriptors with pane-check, upload JSON report, and write a step summary.'
+
+inputs:
+  descriptors:
+    description: 'File path, directory, or glob pattern of descriptor JSON files to validate.'
+    required: false
+    default: 'registry/descriptors/*.json'
+  strict:
+    description: 'Treat descriptor warnings as failures (exit code 1).'
+    required: false
+    default: 'false'
+  report-path:
+    description: 'Output file path for the JSON validation report.'
+    required: false
+    default: 'pane-report.json'
+
+outputs:
+  report-path:
+    description: 'Path to the generated JSON report.'
+    value: ${{ inputs.report-path }}
+  exit-code:
+    description: 'Exit code returned by pane-check.'
+    value: ${{ steps.validate.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run pane-check validate
+      id: validate
+      shell: bash
+      env:
+        DESCRIPTORS: ${{ inputs.descriptors }}
+        STRICT: ${{ inputs.strict }}
+        REPORT_PATH: ${{ inputs.report-path }}
+      run: |
+        set -uo pipefail
+        mkdir -p "$(dirname "$REPORT_PATH")"
+
+        # Disable shell glob expansion so pane-check resolves patterns consistently (including **)
+        set -f
+        read -r -a TARGETS <<< "$DESCRIPTORS"
+        set +f
+
+        ARGS=(validate "${TARGETS[@]}" --json)
+        if [ "$STRICT" = "true" ]; then
+          ARGS+=(--strict)
+        fi
+
+        set +e
+        if [ -f "packages/cli/dist/cli.js" ]; then
+          node packages/cli/dist/cli.js "${ARGS[@]}" > "$REPORT_PATH"
+          EXIT_CODE=$?
+        else
+          npx --yes pane-check "${ARGS[@]}" > "$REPORT_PATH"
+          EXIT_CODE=$?
+        fi
+        set -e
+
+        echo "exit-code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+
+    - name: Upload pane-check report artifact
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: pane-check-report
+        path: ${{ inputs.report-path }}
+        if-no-files-found: warn
+
+    - name: Write step summary
+      if: always()
+      shell: bash
+      env:
+        REPORT_PATH: ${{ inputs.report-path }}
+        EXIT_CODE: ${{ steps.validate.outputs.exit-code }}
+      run: |
+        node -e '
+          const fs = require("node:fs");
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          const reportPath = process.env.REPORT_PATH;
+          const exitCode = Number(process.env.EXIT_CODE ?? "2");
+          if (!summaryPath) process.exit(0);
+
+          const lines = ["## Pane Check Summary", ""];
+          if (!fs.existsSync(reportPath)) {
+            lines.push(`Report file \`${reportPath}\` was not generated (exit code ${exitCode}).`);
+            fs.appendFileSync(summaryPath, lines.join("\n") + "\n");
+            process.exit(0);
+          }
+
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          } catch (err) {
+            lines.push(`Failed to parse JSON report at \`${reportPath}\`: ${err.message}`);
+            fs.appendFileSync(summaryPath, lines.join("\n") + "\n");
+            process.exit(0);
+          }
+
+          if (report.error) {
+            lines.push(`**Status:** Error (\`${report.error.code}\`, exit code \`${exitCode}\`)`);
+            lines.push("");
+            lines.push(`> ${report.error.message}`);
+            fs.appendFileSync(summaryPath, lines.join("\n") + "\n");
+            process.exit(0);
+          }
+
+          const s = report.summary || { total: 0, passed: 0, failed: 0, warnings: 0 };
+          const badge = report.ok ? "PASS" : "FAIL";
+          lines.push(
+            `**Status:** ${badge} | **Files:** ${s.total} | **Passed:** ${s.passed} | **Failed:** ${s.failed} | **Warnings:** ${s.warnings} | **Strict:** ${Boolean(report.strict)}`
+          );
+          lines.push("");
+          lines.push("| Descriptor | Status | Functions | Warnings | Issues | SHA-256 |");
+          lines.push("| --- | --- | ---: | ---: | ---: | --- |");
+
+          for (const f of report.files || []) {
+            const status = f.ok ? "PASS" : "FAIL";
+            const sha = f.sha256 ? "`" + f.sha256.slice(0, 12) + "`" : "-";
+            const safePath = String(f.path || "").replace(/\|/g, "\\|");
+            lines.push(
+              `| \`${safePath}\` | ${status} | ${f.functionCount ?? 0} | ${(f.warnings || []).length} | ${(f.issues || []).length} | ${sha} |`
+            );
+          }
+
+          const details = [];
+          for (const f of report.files || []) {
+            for (const issue of f.issues || []) {
+              details.push(`- **${f.path}** \`[L${issue.layer} ${issue.code}]\`: ${issue.message}`);
+            }
+            for (const warn of f.warnings || []) {
+              details.push(`- **${f.path}** \`[WARN ${warn.code}]\`: ${warn.message}`);
+            }
+          }
+          if (details.length > 0) {
+            lines.push("", "### Findings", "", ...details);
+          }
+
+          fs.appendFileSync(summaryPath, lines.join("\n") + "\n");
+        '
+
+    - name: Enforce pane-check exit code
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.validate.outputs.exit-code }}
+      run: |
+        exit "${EXIT_CODE:-1}"
