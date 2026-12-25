@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "network": "mainnet",
+  "networkPassphrase": "Public Global Stellar Network ; September 2015",
+  "trustNotice": "Discovery catalog only; NOT a trust override. On-chain curator attestation and Wasm hash verification still govern trust.",
+  "deployments": [
+    {
+      "id": "usdc-sac",
+      "protocol": "Stellar Asset Contract",
+      "name": "USDC (Circle)",
+      "category": "sac",
+      "kind": "stellar_asset",
+      "contractId": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "asset": {
+        "code": "USDC",
+        "issuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+      },
+      "notes": "Verified Stellar Asset Contract handled by built-in SAC descriptors in @pane/core."
+    },
+    {
+      "id": "eurc-sac",
+      "protocol": "Stellar Asset Contract",
+      "name": "EURC (Circle)",
+      "category": "sac",
+      "kind": "stellar_asset",
+      "contractId": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+      "asset": {
+        "code": "EURC",
+        "issuer": "GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2"
+      },
+      "notes": "Verified Stellar Asset Contract handled by built-in SAC descriptors in @pane/core."
+    },
+    {
+      "id": "blend-emitter",
+      "protocol": "Blend",
+      "name": "Blend v2 / v2.1 Emitter",
+      "category": "lending",
+      "kind": "contract",
+      "contractId": "CCOQM6S7ICIUWA225O5PSJWUBEMXGFSSW2PQFO6FP4DQEKMS5DASRGRR"
+    },
+    {
+      "id": "blend-blnd-token",
+      "protocol": "Blend",
+      "name": "Blend BLND Token",
+      "category": "lending",
+      "kind": "contract",
+      "contractId": "CD25MNVTZDL4Y3XBCPCJXGXATV5WUHHOWMYFF4YBEGU5FCPGMYTVG5JY"
+    },
+    {
+      "id": "blend-backstop-v2",
+      "protocol": "Blend",
+      "name": "Blend Backstop v2",
+      "category": "lending",
+      "kind": "contract",
+      "contractId": "CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7"
+    },
+    {
+      "id": "blend-backstop-v2-1",
+      "protocol": "Blend",
+      "name": "Blend Backstop v2.1",
+      "category": "lending",
+      "kind": "contract",
+      "contractId": "CCS4AZ5ORM6VLLPJTJUFRNXWBMHOO3L5WHHRPL2ZMILE35ZDMQFHOQMJ"
+    },
+    {
+      "id": "blend-pool-factory-v2",
+      "protocol": "Blend",
+      "name": "Blend Pool Factory v2",
+      "category": "lending",
+      "kind": "factory",
+      "contractId": "CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU",
+      "descriptor": "blend-pool.json",
+      "notes": "Factory deploying Blend v2 pools; blend-pool.json is a Draft SEP starter template for pool instances."
+    },
+    {
+      "id": "blend-pool-factory-v2-1",
+      "protocol": "Blend",
+      "name": "Blend Pool Factory v2.1",
+      "category": "lending",
+      "kind": "factory",
+      "contractId": "CACUXRNBUFV7BFPKUDLVJFQI6H7EHHNSJPOFJSCWJCYUUYMORM6C63AL",
+      "descriptor": "blend-pool.json",
+      "notes": "Factory deploying Blend v2.1 pools; blend-pool.json is a Draft SEP starter template for pool instances."
+    },
+    {
+      "id": "soroswap-factory",
+      "protocol": "Soroswap",
+      "name": "Soroswap Factory",
+      "category": "dex",
+      "kind": "factory",
+      "contractId": "CA4HEQTL2WPEUYKYKCDOHCDNIV4QHNJ7EL4J4NQ6VADP7SYHVRYZ7AW2"
+    },
+    {
+      "id": "soroswap-router",
+      "protocol": "Soroswap",
+      "name": "Soroswap Router",
+      "category": "dex",
+      "kind": "contract",
+      "contractId": "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH",
+      "descriptor": "soroswap-router.json",
+      "notes": "Draft SEP starter template descriptor; verify live Wasm hash and SEP-48 spec before on-chain attestation."
+    },
+    {
+      "id": "aquarius-aqua-token",
+      "protocol": "Aquarius",
+      "name": "Aquarius AQUA Token",
+      "category": "dex",
+      "kind": "contract",
+      "contractId": "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK"
+    },
+    {
+      "id": "aquarius-amm-router",
+      "protocol": "Aquarius",
+      "name": "Aquarius AMM Router",
+      "category": "dex",
+      "kind": "contract",
+      "contractId": "CBQDHNBFBZYE4MKPWBSJOPIYLW4SFSXAXUTSXJN76GNKYVYPCKWC6QUK",
+      "descriptor": "aquarius-amm-router.json",
+      "notes": "Confirm active router via aquarius-sdk before on-chain attestation."
+    },
+    {
+      "id": "reflector-oracle-cex-dex",
+      "protocol": "Reflector",
+      "name": "Reflector Oracle (CEX/DEX)",
+      "category": "oracle",
+      "kind": "contract",
+      "contractId": "CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN",
+      "descriptor": "reflector-oracle.json"
+    },
+    {
+      "id": "reflector-oracle-stellar-dex",
+      "protocol": "Reflector",
+      "name": "Reflector Oracle (Stellar DEX)",
+      "category": "oracle",
+      "kind": "contract",
+      "contractId": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+      "descriptor": "reflector-oracle.json"
+    },
+    {
+      "id": "reflector-oracle-fiat",
+      "protocol": "Reflector",
+      "name": "Reflector Oracle (Fiat)",
+      "category": "oracle",
+      "kind": "contract",
+      "contractId": "CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC",
+      "descriptor": "reflector-oracle.json"
+    },
+    {
+      "id": "defindex-factory",
+      "protocol": "DeFindex",
+      "name": "DeFindex Factory",
+      "category": "vault",
+      "kind": "factory",
+      "contractId": "CDKFHFJIET3A73A2YN4KV7NSV32S6YGQMUFH3DNJXLBWL4SKEGVRNFKI",
+      "descriptor": "defindex-vault.json",
+      "notes": "Factory deploying DeFindex vaults; defindex-vault.json is a Draft SEP starter template for vault instances."
+    },
+    {
+      "id": "trustless-work-escrow",
+      "protocol": "Trustless Work",
+      "name": "Trustless Work Single-Release Escrow (Template)",
+      "category": "escrow",
+      "kind": "template",
+      "descriptor": "trustless-work-escrow.json",
+      "notes": "Per-escrow factory deployment model; match deployed escrow contracts via Wasm-hash template."
+    }
+  ]
+}

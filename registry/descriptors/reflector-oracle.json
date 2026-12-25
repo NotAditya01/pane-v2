@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "wasm_hashes": [
+    "0000000000000000000000000000000000000000000000000000000000000003"
+  ],
+  "functions": {
+    "lastprice": {
+      "intent": "Query latest Reflector oracle price",
+      "fields": [
+        {
+          "path": ["asset"],
+          "label": "Asset"
+        }
+      ]
+    },
+    "twap": {
+      "intent": "Query Reflector time-weighted average price",
+      "fields": [
+        {
+          "path": ["asset"],
+          "label": "Asset"
+        },
+        {
+          "path": ["records"],
+          "label": "Sample records"
+        }
+      ]
+    },
+    "price": {
+      "intent": "Query historical Reflector oracle price",
+      "fields": [
+        {
+          "path": ["asset"],
+          "label": "Asset"
+        },
+        {
+          "path": ["timestamp"],
+          "label": "Timestamp",
+          "format": "timestamp"
+        }
+      ]
+    }
+  },
+  "x_pane_meta": {
+    "name": "Reflector SEP-40 Price Oracle (Draft SEP Template)",
+    "status": "template",
+    "wasm_hash_status": "placeholder_pending_live_lookup",
+    "notes": "Draft SEP starter template for read-only Reflector SEP-40 price oracle contracts (CEX/DEX, Stellar DEX, and Fiat feeds). Replace placeholder wasm_hashes with verified live Soroban RPC ContractCodeEntry hashes before on-chain attestation."
+  }
+}
