@@ -6,8 +6,8 @@
  * and a companion `SegmentedPanel` for smooth directional crossfade transitions.
  */
 
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react';
 import { cn } from '../../lib/cn';
 
 const PANEL_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -106,6 +106,14 @@ export function SegmentedControl<T extends string>({
   );
 }
 
+const panelVariants: Variants = {
+  enter: (custom: { dir: number; reduced: boolean }) =>
+    custom.reduced ? { opacity: 1 } : { opacity: 0, x: custom.dir * 12 },
+  center: { opacity: 1, x: 0 },
+  exit: (custom: { dir: number; reduced: boolean }) =>
+    custom.reduced ? { opacity: 0 } : { opacity: 0, x: custom.dir * -12 },
+};
+
 /**
  * Directional crossfade panel paired with `SegmentedControl`.
  * Slides gently in the tab-order direction on switch and falls back to instant swap under reduced motion.
@@ -122,35 +130,33 @@ export function SegmentedPanel({
   className?: string;
 }) {
   const prefersReducedMotion = useReducedMotion() ?? false;
-  const prevKeyRef = useRef(activeKey);
-  const directionRef = useRef(1);
+  const committedKeyRef = useRef(activeKey);
+  const committedDirRef = useRef(1);
 
-  if (prevKeyRef.current !== activeKey) {
-    const prevIdx = order.indexOf(prevKeyRef.current);
+  let direction = committedDirRef.current;
+  if (committedKeyRef.current !== activeKey) {
+    const prevIdx = order.indexOf(committedKeyRef.current);
     const nextIdx = order.indexOf(activeKey);
-    directionRef.current = prevIdx === -1 || nextIdx === -1 || nextIdx >= prevIdx ? 1 : -1;
-    prevKeyRef.current = activeKey;
+    direction = prevIdx === -1 || nextIdx === -1 || nextIdx >= prevIdx ? 1 : -1;
   }
 
-  const direction = directionRef.current;
+  useEffect(() => {
+    committedKeyRef.current = activeKey;
+    committedDirRef.current = direction;
+  }, [activeKey, direction]);
+
+  const variantCustom = { dir: direction, reduced: prefersReducedMotion };
 
   return (
     <div className={cn('relative', className)}>
-      <AnimatePresence mode="wait" initial={false} custom={direction}>
+      <AnimatePresence mode="wait" initial={false} custom={variantCustom}>
         <motion.div
           key={activeKey}
-          custom={direction}
-          initial={
-            prefersReducedMotion
-              ? { opacity: 1 }
-              : { opacity: 0, x: direction * 12 }
-          }
-          animate={{ opacity: 1, x: 0 }}
-          exit={
-            prefersReducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, x: direction * -12 }
-          }
+          custom={variantCustom}
+          variants={panelVariants}
+          initial="enter"
+          animate="center"
+          exit="exit"
           transition={{
             duration: prefersReducedMotion ? 0 : 0.2,
             ease: PANEL_EASE,

@@ -77,8 +77,8 @@ export function AnimatedBeam({
       const vertical = Math.abs(endY - startY) > Math.abs(endX - startX);
       setIsVertical(vertical);
 
-      const controlX = (startX + endX) / 2;
-      const controlY = vertical ? (startY + endY) / 2 : startY - curvature;
+      const controlX = vertical ? (startX + endX) / 2 - curvature : (startX + endX) / 2;
+      const controlY = vertical ? (startY + endY) / 2 : (startY + endY) / 2 - curvature;
       setPathD(`M ${startX},${startY} Q ${controlX},${controlY} ${endX},${endY}`);
     };
 
@@ -124,10 +124,14 @@ export function AnimatedBeam({
         };
 
   const staticGradientCoordinates = isVertical
-    ? { x1: '0%', x2: '0%', y1: '0%', y2: '100%' }
+    ? reverse
+      ? { x1: '0%', x2: '0%', y1: '100%', y2: '0%' }
+      : { x1: '0%', x2: '0%', y1: '0%', y2: '100%' }
     : reverse
       ? { x1: '100%', x2: '0%', y1: '0%', y2: '0%' }
       : { x1: '0%', x2: '100%', y1: '0%', y2: '0%' };
+
+  const initialAnimatedCoordinates = { x1: '0%', x2: '0%', y1: '0%', y2: '0%' };
 
   if (!pathD || svgDimensions.width === 0 || svgDimensions.height === 0) {
     return null;
@@ -162,10 +166,9 @@ export function AnimatedBeam({
       />
       <defs>
         <motion.linearGradient
-          className="transform-gpu"
           id={id}
           gradientUnits="userSpaceOnUse"
-          initial={staticGradientCoordinates}
+          initial={prefersReducedMotion ? staticGradientCoordinates : initialAnimatedCoordinates}
           animate={prefersReducedMotion ? staticGradientCoordinates : gradientCoordinates}
           transition={
             prefersReducedMotion

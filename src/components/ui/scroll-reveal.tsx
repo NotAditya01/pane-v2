@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Calm, GPU-only scroll reveal wrapper (`0.34s`, `viewport={{ once: true, amount: 0.18 }}`).
+ * Calm, GPU-only scroll reveal wrapper (`0.36s`, `viewport={{ once: true, amount: 'some' }}`).
  * Disables movement immediately when `prefers-reduced-motion` is enabled.
  */
 
@@ -31,7 +31,7 @@ export function ScrollReveal({
       className={cn('min-w-0', className)}
       initial={{ opacity: 0, y: 12 }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.18 }}
+      viewport={{ once: true, amount: 'some' }}
       transition={{ duration: 0.36, delay, ease: REVEAL_EASE }}
     >
       {children}

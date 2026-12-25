@@ -50,6 +50,7 @@ export function FlipCard({ flipped, front, back, className }: FlipCardProps) {
         <div
           className="pane-flip-face pane-flip-front"
           aria-hidden={flipped}
+          inert={flipped}
           data-inactive={flipped ? 'true' : 'false'}
         >
           {front}
@@ -57,6 +58,7 @@ export function FlipCard({ flipped, front, back, className }: FlipCardProps) {
         <div
           className="pane-flip-face pane-flip-back"
           aria-hidden={!flipped}
+          inert={!flipped}
           data-inactive={!flipped ? 'true' : 'false'}
         >
           {back}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { cn } from '../lib/cn';
 
@@ -14,7 +14,16 @@ export function CopyButton({
   variant?: 'default' | 'dark';
 }) {
   const [status, setStatus] = useState('');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copied = status === 'Copied';
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   return (
     <button
@@ -24,13 +33,20 @@ export function CopyButton({
       title={label}
       aria-label={status || label}
       onClick={async () => {
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
         try {
           await navigator.clipboard.writeText(value);
           setStatus('Copied');
         } catch {
           setStatus('Copy failed');
         }
-        setTimeout(() => setStatus(''), 1600);
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          setStatus('');
+        }, 1600);
       }}
     >
       {copied ? (
@@ -38,7 +54,9 @@ export function CopyButton({
       ) : (
         <Copy className="icon-xs" aria-hidden="true" />
       )}
-      {status && <span aria-live="polite">{status}</span>}
+      <span aria-live="polite" className={status ? undefined : 'sr-only'}>
+        {status}
+      </span>
     </button>
   );
 }

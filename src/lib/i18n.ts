@@ -31,6 +31,10 @@ const translations: Record<string, [string, string]> = {
     'Verificación en vivo desde Testnet',
     'Testnet canlı güven kontrolü',
   ],
+  'Simulated demo fixture (mocked registry state)': [
+    'Ejemplo simulado (estado de registro simulado)',
+    'Simüle örnek işlem (sahte kayıt durumu)',
+  ],
   'Simulate revocation': ['Simular revocación', 'İptali simüle et'],
   'Test what a wallet shows if the author revokes this label.': [
     'Prueba qué muestra una billetera si el autor revoca esta etiqueta.',
@@ -104,11 +108,6 @@ const translations: Record<string, [string, string]> = {
     'Inicia la vista previa para inspeccionar la transacción.',
     'İşlemi incelemek için önizleyin.',
   ],
-  'Only Soroban contract calls are shown. Refresh queries live Soroban RPC and the deployed Testnet registry.':
-    [
-      'Solo se muestran llamadas a contratos Soroban. Actualizar consulta Soroban RPC en vivo y el registro en Testnet.',
-      'Yalnızca Soroban sözleşme çağrıları gösterilir. Yenileme canlı Soroban RPC ve Testnet kaydını sorgular.',
-    ],
 };
 
 export function translate(lang: Lang, key: string) {

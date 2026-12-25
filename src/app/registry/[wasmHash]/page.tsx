@@ -26,17 +26,22 @@ export default async function ContractDetailPage({
   const summary = getContractPlainSummary(entry.file);
   const previewHref = entry.file === 'pane-registry.json' ? '/preview?demo=0' : '/preview';
 
-  const snippet = `import * as pane from "./src/lib/pane-core";
+  const snippet = `import { buildPreview } from "@pane/core";
+import { PaneCard } from "@pane/react";
+import { Networks } from "@stellar/stellar-sdk";
 
-const descriptors = await fetch(new URL("/api/registry", paneOrigin)).then(r => r.json());
-const preview = await pane.describe(txXdr, {
-  networkPassphrase,
-  contractWasmHashes: { [contractId]: resolvedHash },
-  sep48Specs: { [resolvedHash]: spec },
-  descriptors: descriptors
-    .filter(d => d.file === "${entry.file}" && d.wasmHash === resolvedHash)
-    .map(d => d.json),
-});`;
+const entries = await fetch(new URL("/api/registry", paneOrigin)).then((r) => r.json());
+const match = entries.find((d) => d.file === "${entry.file}" && d.wasmHash === resolvedHash);
+
+const preview = await buildPreview({
+  xdr: txXdr,
+  networkPassphrase: Networks.TESTNET,
+  manifest: match?.json,
+  registryContractId,
+  curators: trustedCurators,
+});
+
+// Render the 5-state clear-signing card with <PaneCard preview={preview} />`;
 
   return (
     <div className="page-wrap">

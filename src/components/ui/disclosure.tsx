@@ -9,7 +9,6 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useId,
   useState,
   type ReactNode,
@@ -33,26 +32,28 @@ function useDisclosure() {
 }
 
 export function Disclosure({
-  open: openProp = false,
+  open: openProp,
+  defaultOpen = false,
   onOpenChange,
   children,
   className,
 }: {
   open?: boolean;
+  defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
   className?: string;
 }) {
-  const [open, setOpen] = useState(openProp);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const contentId = useId();
-
-  useEffect(() => {
-    setOpen(openProp);
-  }, [openProp]);
+  const isControlled = openProp !== undefined;
+  const open = isControlled ? openProp : internalOpen;
 
   const toggle = () => {
     const next = !open;
-    setOpen(next);
+    if (!isControlled) {
+      setInternalOpen(next);
+    }
     onOpenChange?.(next);
   };
 

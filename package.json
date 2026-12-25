@@ -11,13 +11,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "dev": "next dev",
-    "build": "npm run build -w @pane/core && next build",
+    "build": "npm run build -w @pane/core && npm run build -w @pane/react && next build",
     "start": "next start"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/geist-mono": "^5.3.1",
     "@pane/core": "*",
+    "@pane/react": "*",
     "@stellar/stellar-sdk": "^17.5.0",
     "ajv": "^8.17.1",
     "lucide-react": "^1.94.0",

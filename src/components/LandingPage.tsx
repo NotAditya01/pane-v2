@@ -61,10 +61,8 @@ const modeOptions: readonly SegmentedOption<InteractiveMode>[] = [
   { id: 'raw', label: 'Raw XDR', dotTone: 'neutral' },
 ];
 
-const modeOrder: readonly InteractiveMode[] = ['verified', 'unlimited', 'revoked', 'raw'];
-
-const SAMPLE_RAW_XDR =
-  'AAAAAgAAAAB6Ipx5q9Z3vX9kZ6X7uAAAAE0FwcHJvdmUAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAQAAAAF0cnVzdGxlc3Mtd29yay1lc2Nyb3cAAAAAZ6X7u9Z3vc3RyZWFtX2lkAAAAF0Fzc2V0X1VTREMAAAAAAAAAADuaygAAAA==';
+export const DEFAULT_SAMPLE_RAW_XDR =
+  'AAAAAgAAAAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAA+gAAAAAAAAAAgAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMAAAAIcmVnaXN0ZXIAAAABAAAAEgAAAAAAAAAAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAAAAAAAAAAAAAA=';
 
 interface ScrollStateItem {
   id: 'verified' | 'unlimited' | 'revoked';
@@ -92,11 +90,11 @@ const SCROLL_STATES: readonly ScrollStateItem[] = [
     linkLabel: 'Inspect verified sample',
     href: '/preview?demo=0',
     previewBanner: 'Verified contract label',
-    previewContract: `Trustless Work Escrow (${shortContractId(TRUSTLESS_WORK_TESTNET_ESCROW_ID)})`,
-    previewValue: '$250.00 · Reflector estimate',
+    previewContract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
+    previewValue: 'Active attestation · 0 token spend',
     previewChecks: [
-      `Wasm hash ${shortWasmHash(TRUSTLESS_ESCROW_WASM_HASH)} matched`,
-      'Active curator attestation on ledger 6348354',
+      `Wasm hash ${shortWasmHash(PANE_REGISTRY_WASM_HASH)} matched`,
+      'Active curator attestation on Pane Testnet registry',
       '0 hidden nested sub-invocations',
     ],
   },
@@ -161,15 +159,15 @@ const MODE_CONTENT: Record<
   verified: {
     tone: 'good',
     banner: 'Verified contract label',
-    intent: 'Deposit 250 USDC into Trustless Work Escrow.',
-    contract: `Trustless Work Escrow (${shortContractId(TRUSTLESS_WORK_TESTNET_ESCROW_ID)})`,
-    value: '$250.00 · Reflector estimate',
-    rawFn: 'fund_escrow(amount: 2500000000, signer: GABC…7K2M)',
-    authSummary: 'Source account authorizes 1 call on CDHAZ2…J6QB (fund_escrow).',
+    intent: 'Attest contract descriptor on the Pane Testnet registry.',
+    contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
+    value: 'Active attestation · 0 token spend',
+    rawFn: `register(curator: GABC…7K2M, wasm_hash: ${shortWasmHash(PANE_REGISTRY_WASM_HASH)})`,
+    authSummary: `Source account authorizes 1 call on ${shortContractId(PANE_TESTNET_REGISTRY_ID)} (register).`,
     previewHref: '/preview?demo=0',
     proof: {
-      attestation: 'Active on Testnet · Ledger 6348354',
-      wasmHash: TRUSTLESS_ESCROW_WASM_HASH,
+      attestation: 'Active on Testnet · Verified curator',
+      wasmHash: PANE_REGISTRY_WASM_HASH,
       registry: PANE_TESTNET_REGISTRY_ID,
       revocationPolicy: 'Descriptor UTF-8 SHA-256 matched on-chain; label active and unrevoked.',
     },
@@ -216,7 +214,7 @@ const MODE_CONTENT: Record<
     intent: 'Inspect the exact base64 XDR and Soroban authorization tree.',
     contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
     value: 'Tx v1 · 1 Soroban contract call',
-    rawFn: SAMPLE_RAW_XDR,
+    rawFn: DEFAULT_SAMPLE_RAW_XDR,
     authSummary: 'Root invocation matches top-level contract call with 0 nested sub-invocations.',
     previewHref: '/preview',
     proof: {
@@ -228,19 +226,22 @@ const MODE_CONTENT: Record<
   },
 };
 
-const DEV_SNIPPET = `import { describe } from "@pane/core";
+const DEV_SNIPPET = `import { buildPreview } from "@pane/core";
+import { Networks } from "@stellar/stellar-sdk";
 
-const preview = await describe(txXdr, {
-  network: "testnet",
-  registry: "${PANE_TESTNET_REGISTRY_ID}",
+const preview = await buildPreview({
+  xdr: txXdr,
+  networkPassphrase: Networks.TESTNET,
+  registryContractId: "${PANE_TESTNET_REGISTRY_ID}",
+  curators: trustedCurators,
 });
 
-console.log(preview.invocations[0].intent);
-// "Attest contract descriptor"
-console.log(preview.riskFlags);
-// []`;
+// Render with <PaneCard preview={preview} /> from "@pane/react"
+console.log(preview.status, preview.intent.headline);
+// "verified", "Attest contract descriptor"`;
 
-export function LandingPage() {
+export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
+  const sampleRawXdr = sampleXdr || DEFAULT_SAMPLE_RAW_XDR;
   const prefersReducedMotion = useReducedMotion() ?? false;
   const [mode, setMode] = useState<InteractiveMode>('unlimited');
   const [rawOpen, setRawOpen] = useState(false);
@@ -346,7 +347,7 @@ export function LandingPage() {
                       <span className="compare-pane-tag-dark">Before · Raw XDR</span>
                       <span className="compare-raw-meta">Tx v1 · Binary ScVal</span>
                     </div>
-                    <p className="compare-raw-block">{SAMPLE_RAW_XDR}</p>
+                    <p className="compare-raw-block">{sampleRawXdr}</p>
                     <span className="compare-raw-note">
                       Base64 Soroban envelope · Contract arguments hidden in binary XDR
                     </span>
@@ -634,7 +635,7 @@ export function LandingPage() {
               />
             </div>
 
-            <SegmentedPanel activeKey={mode} order={modeOrder}>
+            <SegmentedPanel activeKey={mode} order={modeOptions.map((o) => o.id)}>
               <FlipCard
                 flipped={proofFlipped}
                 front={
@@ -710,7 +711,9 @@ export function LandingPage() {
                         <div className="grid gap-3">
                           <div>
                             <span className="spotlight-detail-label">Decoded call</span>
-                            <pre className="code-pre">{activeCard.rawFn}</pre>
+                            <pre className="code-pre">
+                              {mode === 'raw' ? sampleRawXdr : activeCard.rawFn}
+                            </pre>
                           </div>
                           <div>
                             <span className="spotlight-detail-label">Authorization check</span>
@@ -797,40 +800,43 @@ export function LandingPage() {
           </ScrollReveal>
 
           <ScrollReveal className="dev-grid">
-            <Terminal title="describe.ts" copyValue={DEV_SNIPPET} copyLabel="Copy code snippet">
+            <Terminal title="preview.ts" copyValue={DEV_SNIPPET} copyLabel="Copy code snippet">
               <TerminalLine>
                 <span className="code-kw">import</span> {'{ '}
-                <span className="code-fn">describe</span>
+                <span className="code-fn">buildPreview</span>
                 {' } '}
                 <span className="code-kw">from</span>{' '}
                 <span className="code-str">&quot;@pane/core&quot;</span>;
               </TerminalLine>
+              <TerminalLine>
+                <span className="code-kw">import</span> {'{ '}
+                <span className="code-fn">Networks</span>
+                {' } '}
+                <span className="code-kw">from</span>{' '}
+                <span className="code-str">&quot;@stellar/stellar-sdk&quot;</span>;
+              </TerminalLine>
               <TerminalLine>&nbsp;</TerminalLine>
               <TerminalLine>
                 <span className="code-kw">const</span> preview ={' '}
-                <span className="code-kw">await</span> <span className="code-fn">describe</span>
-                (txXdr, {'{'}
+                <span className="code-kw">await</span> <span className="code-fn">buildPreview</span>
+                ({'{'}
               </TerminalLine>
+              <TerminalLine>{'  '}xdr: txXdr,</TerminalLine>
+              <TerminalLine>{'  '}networkPassphrase: Networks.TESTNET,</TerminalLine>
               <TerminalLine>
-                {'  '}network: <span className="code-str">&quot;testnet&quot;</span>,
-              </TerminalLine>
-              <TerminalLine>
-                {'  '}registry:{' '}
+                {'  '}registryContractId:{' '}
                 <span className="code-str">&quot;{PANE_TESTNET_REGISTRY_ID}&quot;</span>,
               </TerminalLine>
+              <TerminalLine>{'  '}curators: trustedCurators,</TerminalLine>
               <TerminalLine>{'}'});</TerminalLine>
               <TerminalLine>&nbsp;</TerminalLine>
               <TerminalLine variant="comment">
-                {'// Plain-English summary & risk checks'}
+                {'// Render with <PaneCard preview={preview} /> from "@pane/react"'}
               </TerminalLine>
-              <TerminalLine>console.log(preview.invocations[0].intent);</TerminalLine>
+              <TerminalLine>console.log(preview.status, preview.intent.headline);</TerminalLine>
               <TerminalLine variant="output">
                 <span className="code-out-arrow">{'->'}</span>{' '}
-                <span>&quot;Attest contract descriptor&quot;</span>
-              </TerminalLine>
-              <TerminalLine variant="output">
-                <span className="code-out-arrow">{'->'}</span>{' '}
-                <span>riskFlags: []</span>
+                <span>&quot;verified&quot;, &quot;Attest contract descriptor&quot;</span>
               </TerminalLine>
             </Terminal>
 
@@ -852,10 +858,7 @@ export function LandingPage() {
                 <ExternalLink className="icon-sm text-[var(--muted)]" aria-hidden="true" />
               </a>
 
-              <Link
-                className="proof-row"
-                href="/registry/38c42f5476192aabe5ae14aa773231a6e08c013ce4683aa387f2dc9e69376474"
-              >
+              <Link className="proof-row" href={`/registry/${TRUSTLESS_ESCROW_WASM_HASH}`}>
                 <div>
                   <span className="proof-row-title">Trustless Work Escrow</span>
                   <span className="proof-row-sub">

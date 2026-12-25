@@ -8,6 +8,7 @@ import {
 } from '../../../lib/pane-core';
 import { fetchReflectorPriceViaRpc } from '../../../lib/pane-core/reflector';
 import {
+  getLatestLedger,
   getLiveAttestationConfig,
   isNetwork,
   networks,
@@ -88,10 +89,19 @@ export async function POST(req: Request) {
       return bad('Invalid descriptor JSON.');
     const demo = network === 'testnet' ? demos.indexOf(tx) : -1;
     const { passphrase, url, reflector } = networks[network];
-    const options =
-      demo >= 0
-        ? demoOptions(demo, demo === 3 && demoRevoked, skipCache, descriptorJson)
-        : await resolveContracts(tx, network, skipCache, descriptorJson);
+    let options: DescribeOptions;
+    if (demo >= 0) {
+      options = demoOptions(demo, demo === 3 && demoRevoked, skipCache, descriptorJson);
+    } else {
+      const [resolved, currentLedger] = await Promise.all([
+        resolveContracts(tx, network, skipCache, descriptorJson),
+        getLatestLedger(network),
+      ]);
+      options = {
+        ...resolved,
+        currentLedger,
+      };
+    }
     const result = await describe(tx, {
       ...options,
       networkPassphrase: passphrase,

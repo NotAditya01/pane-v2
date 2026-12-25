@@ -50,12 +50,47 @@ export function getPaneRegistryContractId(network: Network): string | undefined 
 }
 
 export function getTrustedCurators(network: Network): string[] {
-  const configured = (process.env.PANE_TRUSTED_CURATORS ?? '')
+  const raw =
+    network === 'mainnet'
+      ? process.env.PANE_MAINNET_TRUSTED_CURATORS
+      : process.env.PANE_TESTNET_TRUSTED_CURATORS !== undefined &&
+          process.env.PANE_TESTNET_TRUSTED_CURATORS.trim() !== ''
+        ? process.env.PANE_TESTNET_TRUSTED_CURATORS
+        : process.env.PANE_TRUSTED_CURATORS;
+  if (raw === undefined || raw.trim() === '') {
+    return network === 'testnet' ? [DEFAULT_TESTNET_TRUSTED_CURATOR] : [];
+  }
+  return raw
     .split(',')
     .map((s) => s.trim())
     .filter((s) => StrKey.isValidEd25519PublicKey(s) || StrKey.isValidContract(s));
-  if (configured.length > 0) return configured;
-  return network === 'testnet' ? [DEFAULT_TESTNET_TRUSTED_CURATOR] : [];
+}
+
+export async function getLatestLedger(
+  network: Network,
+  timeoutMs = 4000,
+): Promise<number | undefined> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+  const timer =
+    controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  try {
+    const response = await fetch(networks[network].url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestLedger', params: null }),
+      signal: controller?.signal,
+    });
+    if (!response.ok) return undefined;
+    const payload = (await response.json()) as { result?: { sequence?: unknown } };
+    const sequence = payload?.result?.sequence;
+    return typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence > 0
+      ? sequence
+      : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export function getLiveAttestationConfig(network: Network, skipCache: boolean) {

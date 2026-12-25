@@ -25,13 +25,15 @@ export function DotPattern({
   height = 20,
   x = 0,
   y = 0,
-  cx = 1,
-  cy = 1,
+  cx,
+  cy,
   cr = 1.15,
   className,
   ...props
 }: DotPatternProps) {
   const id = useId();
+  const safeCx = cx ?? Math.max(width / 2, cr);
+  const safeCy = cy ?? Math.max(height / 2, cr);
 
   return (
     <svg
@@ -49,7 +51,7 @@ export function DotPattern({
           x={x}
           y={y}
         >
-          <circle cx={cx} cy={cy} r={cr} fill="currentColor" />
+          <circle cx={safeCx} cy={safeCy} r={cr} fill="currentColor" />
         </pattern>
       </defs>
       <rect width="100%" height="100%" strokeWidth={0} fill={`url(#${id})`} />

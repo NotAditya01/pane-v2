@@ -120,6 +120,7 @@ export function Comparison({
   );
 
   const handlePointerDown: PointerEventHandler<HTMLDivElement> = (event) => {
+    props.onPointerDown?.(event);
     if (mode !== 'drag') return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     if (activePointerIdRef.current !== null) return;
@@ -134,6 +135,7 @@ export function Comparison({
   };
 
   const handlePointerMove: PointerEventHandler<HTMLDivElement> = (event) => {
+    props.onPointerMove?.(event);
     if (mode === 'hover') {
       updateFromClientX(event.clientX);
       return;
@@ -144,6 +146,7 @@ export function Comparison({
   };
 
   const handlePointerUp: PointerEventHandler<HTMLDivElement> = (event) => {
+    props.onPointerUp?.(event);
     if (activePointerIdRef.current !== event.pointerId) return;
     try {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -156,6 +159,7 @@ export function Comparison({
   };
 
   const handleKeyDown: KeyboardEventHandler<HTMLDivElement> = (event) => {
+    props.onKeyDown?.(event);
     const step = event.shiftKey ? 10 : 4;
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -177,6 +181,7 @@ export function Comparison({
       value={{ sliderPosition, setPosition, motionSliderPosition, mode, isDragging, isHovered }}
     >
       <div
+        {...props}
         ref={containerRef}
         aria-label={label}
         aria-valuemax={100}
@@ -189,17 +194,28 @@ export function Comparison({
           mode === 'drag' && (isDragging ? 'cursor-grabbing' : 'cursor-ew-resize'),
           className,
         )}
-        onPointerEnter={() => setIsHovered(true)}
-        onPointerLeave={() => setIsHovered(false)}
+        onPointerEnter={(event) => {
+          props.onPointerEnter?.(event);
+          setIsHovered(true);
+        }}
+        onPointerLeave={(event) => {
+          props.onPointerLeave?.(event);
+          setIsHovered(false);
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onLostPointerCapture={endDrag}
+        onPointerCancel={(event) => {
+          props.onPointerCancel?.(event);
+          handlePointerUp(event);
+        }}
+        onLostPointerCapture={(event) => {
+          props.onLostPointerCapture?.(event);
+          endDrag();
+        }}
         onKeyDown={handleKeyDown}
         role="slider"
         tabIndex={0}
-        {...props}
       >
         {children}
       </div>
@@ -211,7 +227,7 @@ export type ComparisonItemProps = ComponentProps<typeof motion.div> & {
   position: 'left' | 'right';
 };
 
-export function ComparisonItem({ className, position, ...props }: ComparisonItemProps) {
+export function ComparisonItem({ className, position, style, ...props }: ComparisonItemProps) {
   const { motionSliderPosition } = useComparisonContext();
   const clipPath = useTransform(motionSliderPosition, (raw) => {
     const value = raw <= 0.15 ? 0 : raw >= 99.85 ? 100 : raw;
@@ -222,9 +238,9 @@ export function ComparisonItem({ className, position, ...props }: ComparisonItem
 
   return (
     <motion.div
-      className={cn('absolute inset-0 h-full w-full overflow-hidden', className)}
-      style={{ clipPath }}
       {...props}
+      className={cn('absolute inset-0 h-full w-full overflow-hidden', className)}
+      style={{ ...style, clipPath }}
     />
   );
 }
@@ -233,7 +249,7 @@ export type ComparisonHandleProps = ComponentProps<typeof motion.div> & {
   children?: ReactNode;
 };
 
-export function ComparisonHandle({ className, children, ...props }: ComparisonHandleProps) {
+export function ComparisonHandle({ className, children, style, ...props }: ComparisonHandleProps) {
   const { motionSliderPosition, isDragging, isHovered } = useComparisonContext();
   const prefersReducedMotion = useReducedMotion() ?? false;
   const lineLeft = useTransform(motionSliderPosition, (raw) => {
@@ -248,14 +264,14 @@ export function ComparisonHandle({ className, children, ...props }: ComparisonHa
   if (children) {
     return (
       <motion.div
+        {...props}
         aria-hidden="true"
         className={cn(
           'pointer-events-none absolute top-0 bottom-0 z-30 -translate-x-1/2 flex items-center justify-center',
           className,
         )}
         role="presentation"
-        style={{ left: lineLeft }}
-        {...props}
+        style={{ ...style, left: lineLeft }}
       >
         {children}
       </motion.div>

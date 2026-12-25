@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Networks, xdr } from '@stellar/stellar-sdk';
 import { POST } from '../app/api/describe/route';
 import { demos, localHash } from './demos';
@@ -26,6 +26,19 @@ const preview = async (txXdr: string, demoRevoked = false) =>
       body: JSON.stringify({ txXdr, demoRevoked, skipCache: true }),
     }),
   );
+
+beforeEach(() => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { results: [] } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 it('binds trust to the local release fixture and its exact UTF-8 bytes', async () => {
   const entry = registry().find((e) => e.wasmHash === localHash)!;
   expect(await validate(entry.json)).toMatchObject({

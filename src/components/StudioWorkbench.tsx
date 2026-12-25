@@ -55,15 +55,9 @@ type DescriptorFn = {
 
 type ParsedDescriptor = {
   version?: number;
-  wasm_hashes?: string[];
-  functions?: Record<string, DescriptorFn>;
-  x_pane_meta?: {
-    name?: string;
-    wasm_hash_status?: string;
-    notes?: string;
-    templates?: Record<string, string>;
-    [key: string]: unknown;
-  };
+  wasm_hashes?: unknown;
+  functions?: Record<string, unknown>;
+  x_pane_meta?: Record<string, unknown>;
   [key: string]: unknown;
 };
 
@@ -92,23 +86,41 @@ const SAMPLE_PLACEHOLDER_VALUES: Record<string, string> = {
   uri: 'https://.../label.json',
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getSafeFields(fn?: DescriptorFn): DescriptorField[] {
+  if (!fn || !Array.isArray(fn.fields)) return [];
+  return fn.fields.filter(
+    (field): field is DescriptorField =>
+      isPlainRecord(field) &&
+      Array.isArray(field.path) &&
+      field.path.every((seg) => typeof seg === 'string' || typeof seg === 'number'),
+  );
+}
+
 function defaultTemplateFor(fnName: string, fn?: DescriptorFn): string {
+  const intent = typeof fn?.intent === 'string' ? fn.intent.trim() : '';
+  if (intent) return intent;
   if (DEFAULT_TEMPLATES[fnName]) return DEFAULT_TEMPLATES[fnName];
-  const intent = fn?.intent?.trim() || fnName.replaceAll('_', ' ');
-  const firstParam = fn?.fields?.[0]?.path?.[0];
+  const fallbackIntent = fnName.replaceAll('_', ' ');
+  const firstParam = getSafeFields(fn)[0]?.path?.[0];
   if (typeof firstParam === 'string') {
-    return `${intent} ({${firstParam}})`;
+    return `${fallbackIntent} ({${firstParam}})`;
   }
-  return intent;
+  return fallbackIntent;
 }
 
 function renderTemplatePreview(template: string, fn?: DescriptorFn): string {
   const clean = template.trim();
-  if (!clean) return fn?.intent || 'Plain-English preview appears here';
+  const safeIntent = typeof fn?.intent === 'string' ? fn.intent : '';
+  if (!clean) return safeIntent || 'Plain-English preview appears here';
+  const safeFields = getSafeFields(fn);
   return clean.replace(/\{([A-Za-z0-9_.-]+)\}/g, (_, key: string) => {
     const lower = key.toLowerCase();
     if (SAMPLE_PLACEHOLDER_VALUES[lower]) return SAMPLE_PLACEHOLDER_VALUES[lower];
-    const matchedField = fn?.fields?.find(
+    const matchedField = safeFields.find(
       (f) => String(f.path[f.path.length - 1] ?? '').toLowerCase() === lower,
     );
     if (matchedField?.format === 'amount') return '250 USDC';
@@ -116,7 +128,8 @@ function renderTemplatePreview(template: string, fn?: DescriptorFn): string {
     if (lower.includes('address') || lower.includes('signer') || lower.includes('user')) {
       return 'GABC...7K2M';
     }
-    return matchedField?.label ? `[${matchedField.label}]` : `[${key}]`;
+    const label = typeof matchedField?.label === 'string' ? matchedField.label : '';
+    return label ? `[${label}]` : `[${key}]`;
   });
 }
 
@@ -193,24 +206,40 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
   const [failed, setFailed] = useState(false);
 
   const parsedDoc = useMemo(() => safeParseDescriptor(json), [json]);
-  const fnNames = useMemo(
-    () => (parsedDoc?.functions ? Object.keys(parsedDoc.functions) : []),
-    [parsedDoc],
-  );
+  const safeFunctions = useMemo(() => {
+    if (!parsedDoc || !isPlainRecord(parsedDoc.functions)) return {};
+    const out: Record<string, DescriptorFn> = {};
+    for (const [k, v] of Object.entries(parsedDoc.functions)) {
+      if (isPlainRecord(v)) {
+        out[k] = v as DescriptorFn;
+      }
+    }
+    return out;
+  }, [parsedDoc]);
+  const fnNames = useMemo(() => Object.keys(safeFunctions), [safeFunctions]);
 
   const activeFnName = fnNames.includes(selectedFn) ? selectedFn : (fnNames[0] ?? '');
-  const activeFn = activeFnName ? parsedDoc?.functions?.[activeFnName] : undefined;
-  const appName = parsedDoc?.x_pane_meta?.name ?? '';
-  const storedTemplate = activeFnName ? parsedDoc?.x_pane_meta?.templates?.[activeFnName] : undefined;
-  const templateValue = storedTemplate ?? defaultTemplateFor(activeFnName, activeFn);
+  const activeFn = activeFnName ? safeFunctions[activeFnName] : undefined;
+  const activeFields = useMemo(() => getSafeFields(activeFn), [activeFn]);
+  const appName =
+    parsedDoc && isPlainRecord(parsedDoc.x_pane_meta) && typeof parsedDoc.x_pane_meta.name === 'string'
+      ? parsedDoc.x_pane_meta.name
+      : '';
+  const templateValue = defaultTemplateFor(activeFnName, activeFn);
   const livePreviewSentence = renderTemplatePreview(templateValue, activeFn);
 
   const activeEntryFile = entries.find((e) => e.json === json)?.file;
   const escrowEntry = entries.find((e) => e.file === 'trustless-work-escrow.json');
   const registryEntry = entries.find((e) => e.file === 'pane-registry.json');
-  const otherEntries = entries.filter(
-    (e) => e.file !== 'trustless-work-escrow.json' && e.file !== 'pane-registry.json',
-  );
+  const otherEntries = useMemo(() => {
+    const seen = new Set<string>();
+    return entries.filter((e) => {
+      if (e.file === 'trustless-work-escrow.json' || e.file === 'pane-registry.json') return false;
+      if (seen.has(e.file)) return false;
+      seen.add(e.file);
+      return true;
+    });
+  }, [entries]);
 
   function clearRemote() {
     setStatusNotice(null);
@@ -260,7 +289,9 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
       );
       const data = await res.json();
       if (res.ok && data.spec) {
-        const fnCount = Object.keys(data.spec.functions ?? {}).length;
+        const fnCount = Array.isArray(data.spec.functions)
+          ? data.spec.functions.length
+          : Object.keys(data.spec.functions ?? {}).length;
         setReport(undefined);
         setRemote({ spec: data.spec, wasmHash: data.wasmHash });
         setStatusNotice({
@@ -268,6 +299,19 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
           text: `${labelName ? `${labelName} loaded` : 'Contract loaded'} on ${
             targetNetwork === 'mainnet' ? 'Mainnet' : 'Testnet'
           } · ${fnCount} function${fnCount === 1 ? '' : 's'} found`,
+          detail: data.wasmHash ? shortWasmHash(data.wasmHash) : undefined,
+        });
+      } else if (res.ok && data.sep48 === 'Native SAC') {
+        setStatusNotice({
+          tone: 'good',
+          text: 'Built-in Stellar Asset Contract (Native SAC) · Pane formats SAC calls automatically without a custom descriptor.',
+        });
+      } else if (res.ok && data.spec === null) {
+        setStatusNotice({
+          tone: 'warn',
+          text: `Contract found on ${
+            targetNetwork === 'mainnet' ? 'Mainnet' : 'Testnet'
+          }, but SEP-48 contractspecv0 metadata is ${String(data.sep48 || 'missing or unreadable')}.`,
           detail: data.wasmHash ? shortWasmHash(data.wasmHash) : undefined,
         });
       } else {
@@ -414,7 +458,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
             )}
             {otherEntries.map((entry) => (
               <button
-                key={entry.file}
+                key={entry.wasmHash || entry.file}
                 type="button"
                 className="sample-chip"
                 data-active={activeEntryFile === entry.file ? 'true' : undefined}
@@ -523,7 +567,8 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                       onChange={(e) => {
                         const nextName = e.target.value;
                         updateDescriptor((draft) => {
-                          draft.x_pane_meta = { ...(draft.x_pane_meta ?? {}), name: nextName };
+                          const prevMeta = isPlainRecord(draft.x_pane_meta) ? draft.x_pane_meta : {};
+                          draft.x_pane_meta = { ...prevMeta, name: nextName };
                         });
                       }}
                     />
@@ -561,43 +606,32 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                 {activeFn && (
                   <div className="simple-form-grid">
                     <label className="form-field">
-                      <span className="form-label">Plain-English action title</span>
+                      <span className="form-label">Plain-English action title (intent)</span>
                       <input
                         className="text-input"
-                        value={activeFn.intent ?? ''}
+                        value={typeof activeFn.intent === 'string' ? activeFn.intent : ''}
                         placeholder="e.g. Fund escrow"
                         onChange={(e) => {
                           const nextIntent = e.target.value;
                           updateDescriptor((draft) => {
-                            if (draft.functions?.[activeFnName]) {
-                              draft.functions[activeFnName]!.intent = nextIntent;
+                            if (
+                              isPlainRecord(draft.functions) &&
+                              isPlainRecord(draft.functions[activeFnName])
+                            ) {
+                              (draft.functions[activeFnName] as DescriptorFn).intent = nextIntent;
                             }
                           });
                         }}
                       />
                     </label>
 
-                    <label className="form-field">
-                      <span className="form-label">Template sentence</span>
-                      <input
-                        className="text-input"
-                        value={templateValue}
-                        placeholder="e.g. Deposit {amount} into escrow"
-                        onChange={(e) => {
-                          const nextTemplate = e.target.value;
-                          updateDescriptor((draft) => {
-                            const prevMeta = draft.x_pane_meta ?? {};
-                            draft.x_pane_meta = {
-                              ...prevMeta,
-                              templates: {
-                                ...(prevMeta.templates ?? {}),
-                                [activeFnName]: nextTemplate,
-                              },
-                            };
-                          });
-                        }}
-                      />
-                    </label>
+                    <div className="form-field">
+                      <span className="form-label">Wallet headline source</span>
+                      <p className="text-[14px] text-[var(--muted)] pt-2">
+                        Derived directly from <code className="mono">functions.{activeFnName}.intent</code>{' '}
+                        and the shown parameter labels below.
+                      </p>
+                    </div>
                   </div>
                 )}
 
@@ -617,24 +651,34 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                   </div>
                 )}
 
-                {activeFn?.fields && activeFn.fields.length > 0 && (
+                {activeFields.length > 0 && (
                   <div className="field-labels-box">
                     <span className="form-label mb-2 block">Shown parameter labels</span>
                     <div className="field-labels-grid">
-                      {activeFn.fields.map((field, idx) => (
+                      {activeFields.map((field, idx) => (
                         <label key={`${activeFnName}-${idx}`} className="field-label-item">
                           <code className="mono text-sm text-[var(--muted)]">
                             {field.path.join('.')}
                           </code>
                           <input
                             className="text-input text-input-sm"
-                            value={field.label}
+                            value={typeof field.label === 'string' ? field.label : ''}
                             aria-label={`Label for ${field.path.join('.')}`}
                             onChange={(e) => {
                               const nextLabel = e.target.value;
                               updateDescriptor((draft) => {
-                                const targetField = draft.functions?.[activeFnName]?.fields?.[idx];
-                                if (targetField) targetField.label = nextLabel;
+                                if (
+                                  isPlainRecord(draft.functions) &&
+                                  isPlainRecord(draft.functions[activeFnName])
+                                ) {
+                                  const fnObj = draft.functions[activeFnName] as DescriptorFn;
+                                  const targetField = Array.isArray(fnObj.fields)
+                                    ? fnObj.fields[idx]
+                                    : undefined;
+                                  if (isPlainRecord(targetField)) {
+                                    targetField.label = nextLabel;
+                                  }
+                                }
                               });
                             }}
                           />

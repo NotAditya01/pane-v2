@@ -1,6 +1,16 @@
-export const PANE_TESTNET_REGISTRY_ID =
-  process.env.NEXT_PUBLIC_PANE_REGISTRY_CONTRACT_ID ||
+import { StrKey } from '@stellar/stellar-sdk';
+
+const DEFAULT_PANE_TESTNET_REGISTRY_ID =
   'CATC3HMRCK7ZBC5QI37DYSLG4EPXKQKKATE2KJUUSZ5KBOCJNSAIEV3H';
+
+export function resolvePaneTestnetRegistryId(envId?: string): string | undefined {
+  const trimmed = envId?.trim();
+  if (!trimmed) return DEFAULT_PANE_TESTNET_REGISTRY_ID;
+  return StrKey.isValidContract(trimmed) ? trimmed : undefined;
+}
+
+export const PANE_TESTNET_REGISTRY_ID =
+  resolvePaneTestnetRegistryId(process.env.NEXT_PUBLIC_PANE_REGISTRY_CONTRACT_ID) ?? '';
 
 export const TRUSTLESS_WORK_TESTNET_ESCROW_ID =
   'CDHAZ2RTE2MDHYQQ7NATF5IVKIFVGLX6FHJ66OPK6MUXBSTRRXFXJ6QB';
@@ -10,6 +20,9 @@ export function stellarExpertContractUrl(
   network: 'testnet' | 'mainnet' = 'testnet',
 ): string {
   const segment = network === 'mainnet' ? 'public' : 'testnet';
+  if (!StrKey.isValidContract(contractId)) {
+    return `https://stellar.expert/explorer/${segment}`;
+  }
   return `https://stellar.expert/explorer/${segment}/contract/${contractId}`;
 }
 
@@ -116,6 +129,14 @@ const CONTRACT_SUMMARIES: Record<string, string> = {
     'Routes multi-hop token swaps across Aquarius liquidity pools.',
   'aquarius-amm-router.json':
     'Swaps tokens directly through Aquarius liquidity pools.',
+  'blend-pool.json':
+    'Supplies, borrows, repays, and claims lending positions in Blend v2 liquidity pools.',
+  'defindex-vault.json':
+    'Deposits funds into automated DeFindex yield vaults and withdraws vault shares.',
+  'reflector-oracle.json':
+    'Queries latest, historical, and TWAP price feeds from Reflector SEP-40 oracles.',
+  'soroswap-router.json':
+    'Swaps tokens and manages liquidity positions through the Soroswap AMM router.',
 };
 
 export function getContractPlainSummary(file: string): string {
@@ -192,14 +213,22 @@ export function formatReflectorUsdDisplay(
   const digitCount = intDigits.length;
   const isHuge = digitCount >= 16;
 
-  if (options?.isInfiniteAllowance || isHuge) {
+  if (isHuge) {
     const exp = digitCount >= 31 ? 30 : Math.max(15, digitCount - 1);
-    const magnitudeLabel = `> $10${toSuperscript(exp)}`;
+    const magnitudeLabel = negative ? `< -$10${toSuperscript(exp)}` : `> $10${toSuperscript(exp)}`;
     return {
       isUnlimited: true,
       headline: `${unlimitedLabel} (${magnitudeLabel} · ${estimateLabel})`,
       exactFormatted,
       magnitudeLabel,
+    };
+  }
+
+  if (options?.isInfiniteAllowance) {
+    return {
+      isUnlimited: true,
+      headline: `${unlimitedLabel} (${exactFormatted} · ${estimateLabel})`,
+      exactFormatted,
     };
   }
 

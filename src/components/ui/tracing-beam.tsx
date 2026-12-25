@@ -9,6 +9,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react';
 import { cn } from '../../lib/cn';
 
+const RAIL_VERTICAL_PADDING = 20;
+const DOT_HEIGHT = 10;
+
 export function TracingBeam({
   children,
   className,
@@ -32,7 +35,11 @@ export function TracingBeam({
     mass: 0.45,
   });
 
-  const dotY = useTransform(smoothProgress, [0, 1], [0, Math.max(trackHeight - 10, 0)]);
+  const dotY = useTransform(
+    smoothProgress,
+    [0, 1],
+    [0, Math.max(trackHeight - RAIL_VERTICAL_PADDING - DOT_HEIGHT, 0)],
+  );
 
   useEffect(() => {
     const el = trackRef.current;
@@ -41,10 +48,8 @@ export function TracingBeam({
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    window.addEventListener('resize', measure);
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', measure);
     };
   }, []);
 
