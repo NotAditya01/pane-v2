@@ -1,121 +1,89 @@
-﻿# Pane
+# Pane v2
 
-Clear signing and on-chain descriptor attestation for Stellar Soroban transactions.
+Pane previews Stellar Soroban transactions before a wallet prompt. It decodes XDR, checks display labels against contract code and curator attestations, and compares the declared call with simulated effects. You can inspect the arguments, authorizations, balance changes and warnings even when Pane withholds a label.
 
-**Live demo:** [pane-delta.vercel.app](https://pane-delta.vercel.app/) | **Demo video:** [Watch on YouTube (1:55)](https://youtu.be/FSbIl_PxZPU) | **Testnet registry:** [`CATC3H…EV3H`](https://stellar.expert/explorer/testnet/contract/CATC3HMRCK7ZBC5QI37DYSLG4EPXKQKKATE2KJUUSZ5KBOCJNSAIEV3H) | **Proof log:** [docs/testnet-proof.md](docs/testnet-proof.md)
-
----
-
-## Why Pane exists
-
-When users sign a Soroban smart contract transaction on Stellar, wallets often display unreadable base64 XDR and binary `ScVal` arguments. Blind signing makes it hard to spot:
-
-- **Infinite token approvals** (`i128::MAX` spending caps with distant expiry ledgers)
-- **Hidden nested authorizations** (Freighter `#2196`-style sub-invocation mismatches)
-- **Outdated or revoked labels** that no longer match deployed contract code
-
-Pane turns raw Soroban XDR into a plain-English signing summary before you approve, binds every label's exact UTF-8 SHA-256 hash to the deployed contract's Wasm hash on-chain, and falls back to raw call data whenever a label is revoked or mismatched.
-
-## How it works
-
-```mermaid
-flowchart LR
-  W["Wallet / dApp<br/>(unsigned XDR)"] --> P["Pane Engine<br/>(read-only)"]
-  P --> R["Soroban pane-registry<br/>(Testnet attestation)"]
-  P --> O["Reflector Oracle<br/>(USD context)"]
-  R --> S["Plain-English summary<br/>+ risk flags"]
-  O --> S
-  P -. "revoked or mismatch" .-> F["Fail closed:<br/>raw call data"]
-```
-
-- **Intent first, raw proof on demand.** Shows what happens in plain words, with full XDR and authorization tree one click away.
-- **Fail closed.** Revoked hashes or mismatched bytecode drop straight back to unlabeled raw call data.
-- **Read-only by design.** Pane never holds private keys or signs transactions.
-
-## Explore the live app
-
-| Route | What you can try |
+| Task | Package |
 | --- | --- |
-| [`/`](https://pane-delta.vercel.app/) | Before/after drag slider (`0%–100%`) turning raw base64 XDR into a plain-English card, signing-state switcher with on-chain proof flip card, and SDK snippet. |
-| [`/preview`](https://pane-delta.vercel.app/preview) | Four interactive Testnet demos: **Verified contract call**, **Unlimited USDC access** (with Reflector estimate warning), **Hidden extra action** (auth mismatch fallback), and **Revoked label** (simulated live transition). Includes EN/ES/TR translations and custom XDR input. |
-| [`/studio`](https://pane-delta.vercel.app/studio) | 3-step Label Builder: pick a contract or paste a `C…` address, edit in **Simple form** or **Raw JSON** with live 3-layer checks (format, schema, SEP-48 interface match), and copy the `stellar contract invoke` publish command. |
-| [`/registry`](https://pane-delta.vercel.app/registry) | Browse bundled Contract Display Descriptors, provenance status, SHA-256 fingerprints, and copyable integration snippets. |
+| Preview XDR or wrap a wallet callback | [`@pane/core`](packages/core/README.md) |
+| Add a review card or confirmation dialog | [`@pane/react`](packages/react/README.md) |
+| Generate, validate, hash or verify a descriptor | [`pane-check`](packages/cli/README.md) |
 
-## Live Stellar Testnet proofs
+## Run from this checkout
 
-All write transactions were executed strictly on **Stellar Testnet** (no Mainnet deployment yet). Full tx hashes and outputs live in [docs/testnet-proof.md](docs/testnet-proof.md).
+Use npm with Node.js 22.12.0 or later in the 22.x line, or Node.js 24. The locked Stellar SDK requires at least 22.12.0. From the repository root, build the local workspaces before importing them or starting the dev server.
 
-| Proof | Result |
-| --- | --- |
-| `pane-registry` contract | Deployed at [`CATC3HMRCK7ZBC5QI37DYSLG4EPXKQKKATE2KJUUSZ5KBOCJNSAIEV3H`](https://stellar.expert/explorer/testnet/contract/CATC3HMRCK7ZBC5QI37DYSLG4EPXKQKKATE2KJUUSZ5KBOCJNSAIEV3H) (`4305 bytes`, Wasm `3a9c01…7ff3d`) |
-| Revoked lifecycle (`pane-registry.json`) | Registered at ledger `6348338` -> revoked at ledger `6348352` (`is_hash_revoked: true`) -> replay `register` rejected on-chain with `Error(Contract, #2)` |
-| Active attestation (`trustless-work-escrow.json`) | Live Trustless Work Escrow [`CDHAZ2…J6QB`](https://stellar.expert/explorer/testnet/contract/CDHAZ2RTE2MDHYQQ7NATF5IVKIFVGLX6FHJ66OPK6MUXBSTRRXFXJ6QB) (Wasm `38c42f…6474`) attested active at ledger `6348354` |
-| Reflector oracle (read-only) | Live SEP-40 `lastprice` checks on both Testnet (`CCYOZJ…RN63`) and Mainnet (`CAFJZQ…4DLN`), capping infinite approvals as `Unlimited (> $10³⁰ · Reflector estimate)` |
-
-## Plug Pane into your app
-
-Call the read-only preview endpoint before opening your wallet signing prompt (`@pane/core` is not published to npm yet):
-
-```js
-const res = await fetch("https://pane-delta.vercel.app/api/describe", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    txXdr,
-    network: "testnet",
-  }),
-});
-
-const preview = await res.json();
-// Render plain-English intent + risk flags before calling wallet.signTransaction()
-```
-
-Optional request fields: `descriptorJson`, `skipCache`, `demoRevoked`.
-
-You can also embed `src/lib/pane-core/` directly in a TypeScript/Next.js project and call `describe(txXdr, options)`.
-
-## Run locally
-
-Requires Node.js 18+ (and Rust/Cargo only if running Soroban contract tests).
-
-```bash
+```sh
 npm ci
+npm run build -w @pane/core
+npm run build -w @pane/react
+npm run build -w pane-check
+node packages/cli/dist/cli.js validate "registry/descriptors/*.json"
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+Open [the preview workbench](http://localhost:3000/preview) and switch from **Plain-English view** to **v2 Clear-Signing Card**. The four Testnet examples use simulated registry or execution data. They provide no evidence of a current deployment.
 
-### Checks & tests
+1. Select **Unlimited token access**. The card can show `verified` alongside infinite allowance and distant expiry warnings.
+2. Select **Hidden extra action** to see `intent_mismatch` and inspect the raw invocation.
+3. Select **Revoked label demo** and toggle **Simulate revocation**. Use **Try Wallet Sign Gate** to see how the guard responds. This dry run uses a simulated signer and produces no signature or broadcast.
 
-```bash
-npm run typecheck   # TypeScript check
-npm test            # Vitest suite (45 tests)
-npm run build       # Next.js production build
-cargo test          # Soroban pane-registry contract tests (7 tests)
+- [Studio](http://localhost:3000/studio) lets you edit descriptor JSON and check it against an available contract interface.
+- [Registry](http://localhost:3000/registry) lists bundled descriptors. Select a Wasm hash for details. Entries in [the catalog](registry/index.ts) are lookup data. Inclusion alone conveys no trust.
+
+## Preview through the local app
+
+From a browser on the app origin, pass a base64 transaction envelope or SEP-43 authorization preimage as `txXdr`. Use test data you can share with the server and its RPC provider. Simulation can send the transaction to that provider.
+
+```js
+async function previewTestnet(txXdr) {
+  const response = await fetch("/api/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ txXdr, network: "testnet" }),
+  })
+  const body = await response.json()
+  if (!response.ok) throw new Error(body.error)
+  if (body.simulatedFixture) throw new Error("Demo data only")
+  const { status, intent, warnings } = body.preview
+  return { status, intent, warnings }
+}
 ```
 
-### Environment variables (optional)
+[`POST /api/preview`](src/app/api/preview/route.ts) accepts `network` (defaults to `testnet`), optional `descriptorJson` as the original JSON **string**, and boolean `skipSimulation`, `skipWasmInspect` and `demoRevoked` (all default to `false`). Each input string for XDR or descriptor text is limited to 200,000 characters. Leave both checks enabled for review. The revocation switch applies only to the fourth Testnet fixture.
 
-Copy `.env.example` to `.env.local` if you want to override public RPC endpoints or oracle IDs:
+Success returns `{ preview, demo, simulatedFixture }`. An exact Testnet fixture match sets `demo` to its zero-based index and `simulatedFixture` to `true`. Other requests return `null` and `false` for those fields. Input or preview failures return HTTP 400 with `{ error }`. Check the status **inside** a successful response.
 
-- `STELLAR_TESTNET_RPC` / `STELLAR_MAINNET_RPC`
-- `REFLECTOR_TESTNET_ID` / `REFLECTOR_MAINNET_ID`
+The wire format tags big integers as `{ "__paneBigInt": "123" }` and encodes SDK `scVal` values as base64. Use [`parsePanePreview` or `revivePanePreview`](src/lib/preview-wire.ts) in this app to restore big integers before rendering the card. The helpers leave encoded `scVal` strings intact. The [`/api/describe` route](src/app/api/describe/route.ts) returns a separate description and risk report.
 
-## Repository layout
+## Interpret a preview
 
-```text
-contracts/pane-registry/   Soroban attestation contract (register, get, revoke)
-registry/descriptors/      Canonical Contract Display Descriptors (JSON)
-src/lib/pane-core/         Pure TypeScript XDR decoder, validator, SAC/Reflector, risk engine
-src/app/api/               Read-only Next.js API routes (/describe, /registry, /contract/[id])
-src/app/                   App Router pages (/, /preview, /studio, /registry)
-src/components/            UI workbench, comparison slider, studio builder, motion primitives
-docs/testnet-proof.md      Live Testnet deployment and lifecycle proof
+| `preview.status` | What to check |
+| --- | --- |
+| `verified` | Review the described call, omitted parameters, warnings and simulated changes. Execution can still differ as ledger state changes. |
+| `unverified` | Evidence is incomplete. Inspect raw data and check descriptor coverage, quorum and simulation results. |
+| `stale` | Code or ledger evidence has drifted. Resolve the current executable and refresh the preview. |
+| `intent_mismatch` | Inspect the conflicting descriptor, arguments or simulated effects before proceeding. |
+| `revoked` | A curator vetoed the descriptor. Discard the label. |
+
+Outside `verified`, `buildPreview` uses raw fallback. **The default signer and modal block only `intent_mismatch` and `revoked`.** Include `unverified` and `stale` in `blockOn` as well for a verified-only policy. The app and preview library do not submit transactions. The optional guarded signer calls the signing function you supply when policy permits.
+
+For custom Wasm, the server uses `descriptorJson` or looks up a bundled candidate by effective Wasm hash. Verification depends on the selected network, RPC, registry and trusted curators. Recognized Stellar Asset Contracts use built-in descriptions. A matching descriptor digest alone cannot establish transaction intent.
+
+### Testnet configuration
+
+The app has [Testnet defaults](src/lib/contracts.ts). A configured registry may be empty. Until enough curators attest the exact descriptor for the current Wasm, custom calls cannot reach `verified` through that registry.
+
+To override the defaults, set `STELLAR_TESTNET_RPC`, `PANE_REGISTRY_CONTRACT_ID` and `PANE_TESTNET_TRUSTED_CURATORS` (comma-separated public addresses) in `.env.local` as needed. The server also accepts `NEXT_PUBLIC_PANE_REGISTRY_CONTRACT_ID` and `PANE_TRUSTED_CURATORS` as fallbacks. Use public identifiers only. Direct SDK callers supply their own trust settings.
+
+## Development checks
+
+After building the workspaces, run these from the root.
+
+```sh
+npm run typecheck
+npm test
+npm exec -- vitest run --config registry/vitest.config.ts
+npm run build
 ```
 
-## Notes & limitations
-
-- Implements the **Contract Display Descriptors draft** (`SEP: To Be Assigned`).
-- `/preview` uses a local simulation for the **Revoked label** toggle so anyone can test the transition without signing a transaction. Real on-chain revocation is documented in [docs/testnet-proof.md](docs/testnet-proof.md).
-- No Mainnet `pane-registry` deployment yet.
-- The preview API caps outbound Stellar RPC lookups at 8 distinct custom contract IDs per request; unresolved calls stay raw.
+The root typecheck covers the app. Each package also has a `typecheck` script. The root production build rebuilds core and React before Next.js. Build `pane-check` separately for CLI smoke tests and [descriptor CI](.github/workflows/pane-check.yml). With Rust and Cargo installed, `cargo test` runs the [registry contract](contracts/pane-registry) tests.
