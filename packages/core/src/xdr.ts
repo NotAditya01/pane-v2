@@ -5,6 +5,7 @@ import {
   scValToBigInt,
   xdr,
 } from '@stellar/stellar-sdk';
+import { sha256Utf8Hex } from './format.js';
 import { bytesToHex } from './bytes.js';
 import type {
   CredentialsKind,
@@ -166,7 +167,7 @@ function decodeAuthorizedInvocation(
   };
 }
 
-function decodeAuthEntries(
+export function decodeAuthEntries(
   entries: readonly xdr.SorobanAuthorizationEntry[],
   opEffectiveSource: string,
   opHasExplicitSource: boolean,
@@ -301,6 +302,19 @@ function decodeOperations(
   return { operations, skippedOperations };
 }
 
+export function assertPreimageNetwork(decoded: DecodedXdrPayload, passphrase: string): void {
+  if (decoded.preimageAuth && decoded.preimageAuth.networkIdHex !== sha256Utf8Hex(passphrase)) {
+    throw new Error('Authorization preimage network does not match the selected network.');
+  }
+}
+
+function upperBounds(cond: xdr.Preconditions) {
+  const maxTime = cond.type === 'precondTime' ? cond.timeBounds.maxTime
+    : cond.type === 'precondV2' ? cond.v2.timeBounds?.maxTime : undefined;
+  const maxLedger = cond.type === 'precondV2' ? cond.v2.ledgerBounds?.maxLedger : undefined;
+  return { ...(maxTime && { maxTime: maxTime.toString() }), ...(maxLedger && { maxLedger }) };
+}
+
 /**
  * Decodes a base64 XDR string representing either:
  *  - TransactionEnvelope (Tx v0, Tx v1, FeeBumpTransaction using INNER tx source per §5.2)
@@ -332,6 +346,7 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
       );
       return {
         kind: 'TX_V0',
+        ...(txV0.timeBounds?.maxTime && { maxTime: txV0.timeBounds.maxTime.toString() }),
         sourceAccount,
         operations,
         ...(skippedOperations.length > 0 ? { skippedOperations } : {}),
@@ -347,6 +362,7 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
       );
       return {
         kind: 'TX_V1',
+        ...upperBounds(txV1.cond),
         sourceAccount,
         operations,
         ...(skippedOperations.length > 0 ? { skippedOperations } : {}),
@@ -365,6 +381,7 @@ export function decodeXdr(base64Xdr: string): DecodedXdrPayload {
       );
       return {
         kind: 'FEE_BUMP',
+        ...upperBounds(innerTx.cond),
         sourceAccount: innerSourceAccount,
         feeSourceAccount,
         operations,

@@ -1,9 +1,10 @@
 import type { CSSProperties, ReactElement } from 'react';
-import { DEFAULT_BLOCK_ON } from '@pane/core';
+import { useEffect, useState } from 'react';
+import { isPreviewApprovable, isPreviewFresh, PREVIEW_MAX_AGE_SECONDS, requiresRestoration } from '@pane/core';
 import type { PanePreview, PanePreviewStatus } from '@pane/core';
 import { PaneCard } from './PaneCard.js';
 
-export const DEFAULT_STALE_AFTER_SECONDS = 30;
+export const DEFAULT_STALE_AFTER_SECONDS = PREVIEW_MAX_AGE_SECONDS;
 
 export interface PanePreviewModalProps {
   open?: boolean;
@@ -52,30 +53,34 @@ export function PanePreviewModal({
   onCancel,
   onResimulate,
 }: PanePreviewModalProps): ReactElement | null {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!open || !preview) return;
+    const timer = setInterval(() => tick(t => t + 1), 1000);
+    return () => clearInterval(timer);
+  }, [open, preview]);
   if (!open) return null;
 
-  const effectiveBlockOn = blockOn ?? DEFAULT_BLOCK_ON;
-  const isBlocked = preview ? effectiveBlockOn.includes(preview.status) : false;
-  const confirmDisabled = loading || !preview || isBlocked;
+  const limit = Math.min(staleAfterSeconds, DEFAULT_STALE_AFTER_SECONDS);
+  const isBlocked = preview && (preview.status !== 'verified' || blockOn?.includes(preview.status));
+  const hasRestorePreamble = preview && requiresRestoration(preview);
+  const age = preview ? Math.max(ageSeconds, Math.floor((Date.now() - Date.parse(preview.checkedAt)) / 1000)) : 0;
+  const isAgedOut = preview && (!isPreviewFresh(preview, limit) || !Number.isFinite(age) ||
+    ageSeconds < 0 || age >= limit);
+  const needsResimulate = Boolean(isAgedOut || hasRestorePreamble);
+  const confirmDisabled = loading || !!error || !preview || needsResimulate ||
+    !isPreviewApprovable(preview, blockOn);
 
-  const hasRestorePreamble = Boolean(
-    preview?.warnings.some(
-      (w) => w.code === 'RESTORE_PREAMBLE' || w.code === 'RESTORE_PREAMBLE_REQUIRED',
-    ) || preview?.simulation?.restorePreamble,
-  );
-  const isAgedOut = Boolean(preview && ageSeconds >= staleAfterSeconds);
-  const needsResimulate = Boolean(preview && (isAgedOut || hasRestorePreamble));
-
-  const freshnessText = preview
+  const freshnessText = !Number.isFinite(age) ? 'Freshness unknown' : preview
     ? preview.latestLedger !== undefined
-      ? `Simulated at ledger #${preview.latestLedger} • ${ageSeconds}s ago`
-      : `Checked • ${ageSeconds}s ago`
+      ? `Simulated at ledger #${preview.latestLedger} • ${age}s ago`
+      : `Checked • ${age}s ago`
     : loading
       ? 'Simulating transaction...'
       : 'No preview available';
 
   const handleConfirmClick = () => {
-    if (!confirmDisabled && preview) {
+    if (!confirmDisabled && preview && isPreviewFresh(preview, limit) && isPreviewApprovable(preview, blockOn)) {
       onConfirm(preview);
     }
   };
@@ -85,6 +90,22 @@ export function PanePreviewModal({
       className={['pane-modal-backdrop', className].filter(Boolean).join(' ')}
       role="dialog"
       aria-modal="true"
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onCancel();
+        } else if (event.key === 'Tab') {
+          const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
+            '[tabindex="0"], summary, button:enabled, a[href]',
+          );
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.target === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+          }
+        }
+      }}
       aria-label={title}
       style={{
         position: 'fixed',
@@ -102,10 +123,13 @@ export function PanePreviewModal({
       <div
         className="pane-modal"
         style={{
+          display: 'flex',
+          flexDirection: 'column',
           width: '100%',
           maxWidth: 540,
-          maxHeight: '90vh',
+          maxHeight: 'min(90vh, 100%)',
           overflowY: 'auto',
+          overflowWrap: 'anywhere',
           backgroundColor: '#ffffff',
           borderRadius: 12,
           boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
@@ -139,42 +163,50 @@ export function PanePreviewModal({
           </span>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="pane-modal__error"
-            style={{
-              marginBottom: 12,
-              padding: '10px 12px',
-              borderRadius: 8,
-              backgroundColor: '#fff1f2',
-              border: '1px solid #fda4af',
-              color: '#881337',
-              fontSize: 13,
-            }}
-          >
-            Preview failed: {error.message}
-          </div>
-        )}
+        <div
+          className="pane-modal__body"
+          role="region"
+          aria-label="Transaction preview"
+          tabIndex={0}
+          style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
+        >
+          {error && (
+            <div
+              role="alert"
+              className="pane-modal__error"
+              style={{
+                marginBottom: 12,
+                padding: '10px 12px',
+                borderRadius: 8,
+                backgroundColor: '#fff1f2',
+                border: '1px solid #fda4af',
+                color: '#881337',
+                fontSize: 13,
+              }}
+            >
+              Preview failed: {error.message}
+            </div>
+          )}
 
-        {loading && !preview && (
-          <div
-            className="pane-modal__loading"
-            style={{
-              padding: '24px 16px',
-              textAlign: 'center',
-              fontSize: 14,
-              color: '#475569',
-              backgroundColor: '#f8fafc',
-              borderRadius: 8,
-              border: '1px solid #e2e8f0',
-            }}
-          >
-            Verifying descriptor and simulating transaction...
-          </div>
-        )}
+          {loading && !preview && (
+            <div
+              className="pane-modal__loading"
+              style={{
+                padding: '24px 16px',
+                textAlign: 'center',
+                fontSize: 14,
+                color: '#475569',
+                backgroundColor: '#f8fafc',
+                borderRadius: 8,
+                border: '1px solid #e2e8f0',
+              }}
+            >
+              Verifying descriptor and simulating transaction...
+            </div>
+          )}
 
-        {preview && <PaneCard preview={preview} />}
+          {preview && <PaneCard preview={preview} />}
+        </div>
 
         {needsResimulate && (
           <div
@@ -197,7 +229,7 @@ export function PanePreviewModal({
             <span>
               {hasRestorePreamble
                 ? 'Archived state requires restoration (RESTORE_PREAMBLE). Re-simulate before signing.'
-                : `Simulation is ${ageSeconds}s old. Re-simulate to refresh ledger state before signing.`}
+                : 'Preview expired or freshness unknown. Re-simulate before signing.'}
             </span>
             <button
               type="button"
@@ -240,6 +272,8 @@ export function PanePreviewModal({
           style={{
             marginTop: 16,
             display: 'flex',
+            flexShrink: 0,
+            flexWrap: 'wrap',
             justifyContent: 'flex-end',
             alignItems: 'center',
             gap: 10,
@@ -270,6 +304,7 @@ export function PanePreviewModal({
           <button
             type="button"
             className="pane-modal__cancel-btn"
+            autoFocus
             onClick={onCancel}
             style={{
               padding: '8px 14px',

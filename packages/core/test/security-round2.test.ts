@@ -732,7 +732,7 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
     // H4: Standalone SEP-43 preimage expiry warning surfaced via buildPreview() with currentLedger
     const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorizationWithAddress(
       new xdr.HashIdPreimageSorobanAuthorizationWithAddress({
-        networkId: new xdr.Hash(new Uint8Array(32)),
+        networkId: new xdr.Hash(hexToBytes(sha256Utf8Hex(Networks.TESTNET))),
         address: Address.fromString(USER).toScAddress(),
         nonce: 1n,
         signatureExpirationLedger: 2_000_000,

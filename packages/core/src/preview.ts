@@ -8,6 +8,7 @@ import {
   formatPercent,
   formatTimestamp,
 } from './format.js';
+import { authMismatchFreighter2196Flag, checkDistantExpiryFlag, checkInfiniteAllowanceFlag } from './risks.js';
 import { checkQuorum } from './quorum.js';
 import { resolveContractExecutable } from './resolver.js';
 import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
@@ -21,7 +22,6 @@ import { simulateDiff } from './simulate.js';
 import type {
   BalanceDelta,
   BuildPreviewOptions,
-  DeclaredCallRef,
   DecodedRawArg,
   DecodedXdrPayload,
   DescriptorDocument,
@@ -41,6 +41,7 @@ import { validateDescriptor } from './validator.js';
 import { verifyManifest } from './verify-manifest.js';
 import {
   checkScValMatchesType,
+  assertPreimageNetwork,
   decodeXdr,
   extractValueAtPath,
   formatScValRaw,
@@ -408,20 +409,6 @@ export function formatIntent(
     balanceDeltas,
     warnings,
   };
-}
-
-function collectDeclaredCalls(decoded: DecodedXdrPayload): DeclaredCallRef[] {
-  const declared: DeclaredCallRef[] = [];
-  for (const op of decoded.operations) {
-    declared.push({ contractId: op.contractId, functionName: op.functionName });
-  }
-  if (decoded.preimageAuth?.invocation.functionName) {
-    declared.push({
-      contractId: decoded.preimageAuth.invocation.contractId,
-      functionName: decoded.preimageAuth.invocation.functionName,
-    });
-  }
-  return declared;
 }
 
 function normalizeDeltaAssetId(sc: BalanceDelta, networkPassphrase: string): string {
@@ -958,6 +945,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
 
   const checkedAt = new Date().toISOString();
   const raw = decodeXdr(txXdr);
+  assertPreimageNetwork(raw, networkPassphrase);
   const warnings: PaneWarning[] = [];
 
   const hasSkippedOperations = Boolean(raw.skippedOperations && raw.skippedOperations.length > 0);
@@ -1059,6 +1047,11 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
 
   // H9: Use verification.effectiveWasmHash as authoritative target & check consistency with initial resolve
   let snapshotStale = false;
+  // Keep the simulation ledger as provenance. Expiry must also respect newer observations.
+  let expiryLedger = Math.max(0, ...[
+    currentLedger, resolvedContract?.latestLedger, verification?.latestLedger,
+    verification?.quorumReport?.latestLedger,
+  ].filter(isValidPositiveLedger));
   const authoritativeWasmHash =
     verification?.effectiveWasmHash ?? resolvedContract?.effectiveWasmHash;
   if (
@@ -1077,7 +1070,6 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   // Run simulation Lie Detector unless skipped (H4: forward currentLedger for offline preimages)
   let simulation: SimulateDiffResult | undefined;
   if (!skipSimulation) {
-    const declaredCalls = collectDeclaredCalls(raw);
     const verifiedSacContractIds =
       isVerifiedSac && primaryContractId ? [primaryContractId] : [];
 
@@ -1085,13 +1077,18 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
       xdr: txXdr,
       networkPassphrase,
       rpcClient: client,
-      declaredCalls,
       verifiedSacContractIds,
       extraSacAssets,
-      currentLedger,
+      currentLedger: expiryLedger || undefined,
       distantExpiryLedgers,
     });
     warnings.push(...simulation.warnings);
+    if (isValidPositiveLedger(simulation.sacLookupLedger)) {
+      expiryLedger = Math.max(expiryLedger, simulation.sacLookupLedger);
+    }
+    if (isValidPositiveLedger(simulation.latestLedger)) {
+      expiryLedger = Math.max(expiryLedger, simulation.latestLedger);
+    }
   }
 
   // H8: Preserve initial verification status separately for strict monotonic precedence
@@ -1172,6 +1169,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
             : recheckExec.minLedger;
         const execRecheckValid = isValidLedgerRange(execRecheckMin, recheckExec.latestLedger);
 
+        if (execRecheckValid) expiryLedger = Math.max(expiryLedger, recheckExec.latestLedger!);
         if (
           recheckExec.stale ||
           recheckExec.effectiveWasmHash !== authoritativeWasmHash ||
@@ -1208,6 +1206,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
               ? recheckQuorum.latestLedger
               : recheckQuorum.minLedger;
           const quorumRecheckValid = isValidLedgerRange(quorumRecheckMin, recheckQuorum.latestLedger);
+          if (quorumRecheckValid) expiryLedger = Math.max(expiryLedger, recheckQuorum.latestLedger!);
           postSimQuorumStatus = recheckQuorum.status;
 
           // H8: Monotonic synchronization — NEVER downgrade a stronger negative status (e.g. revoked -> mismatch/stale)
@@ -1271,16 +1270,28 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     }
   }
 
+  if ((raw.maxLedger && expiryLedger >= raw.maxLedger) ||
+      (raw.maxTime && BigInt(Math.floor(Date.now() / 1000)) >= BigInt(raw.maxTime)) ||
+      simulation?.authTree.some(node => node.signatureExpirationLedger !== undefined &&
+        node.signatureExpirationLedger <= expiryLedger)) {
+    snapshotStale = true;
+    warnings.push({
+      code: 'EXPIRED_AUTHORIZATION', severity: 'HIGH',
+      message: 'The transaction or authorization is past its signing window.',
+    });
+  }
+
   // Reconcile simulation reality vs declared intent (H2 + H5 + H6)
   let intentMismatch = false;
   let unreconciledSpending = false;
+  let unresolvedAuth = false;
   if (simulation) {
     if (simulation.unexpectedCalls.length > 0) {
       intentMismatch = true;
       warnings.push({
         code: 'INTENT_MISMATCH',
         severity: 'HIGH',
-        message: `Simulation detected ${simulation.unexpectedCalls.length} undeclared privileged call(s) or contract upgrade(s).`,
+        message: `Simulation detected ${simulation.unexpectedCalls.length} unexpected authorization(s) or contract upgrade(s).`,
         details: { unexpectedCalls: simulation.unexpectedCalls },
       });
     }
@@ -1312,7 +1323,78 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
           )
         : undefined;
 
+    const structs = verification?.wasmInspection?.sep48Spec?.structs ?? {};
+    const values = primaryRawArgs.map(arg => arg.scVal);
+    if (firstOp && (activeFnDescriptor?.auth || simulation.authTree.length)) {
+      // The root must already equal the operation byte-for-byte. Bind its
+      // credential to the trusted descriptor's auth path, even without debits.
+      const auth = activeFnDescriptor?.auth && activeFnSpec
+        ? extractValueAtPath(activeFnDescriptor.auth, values, activeFnSpec.inputs, structs, false)
+        : undefined;
+      if (auth?.status !== 'ok' || auth.value.type !== 'scvAddress' ||
+          !checkScValMatchesType(auth.value, auth.specType, 'auth')) {
+        unresolvedAuth = true;
+        warnings.push({
+          code: 'UNRESOLVED_AUTHORIZER', severity: 'HIGH',
+          message: 'No trusted authorization path identifies the credential owner.',
+        });
+      } else {
+        const expected = scAddressToAuthorizerBase(auth.value.address);
+        // Without a separate credential, only the effective source can account
+        // for a declared authorizer. An empty enforce echo already uses the embedded roots.
+        if (!simulation.authTree.length && firstOp.effectiveSource !== expected) {
+          unresolvedAuth = true;
+          warnings.push({
+            code: 'UNRESOLVED_AUTHORIZER', severity: 'HIGH',
+            message: 'No authorization evidence for the declared owner, who differs from the operation source.',
+          });
+        }
+        for (const node of simulation.authTree) {
+          if (node.authorizer !== expected) {
+            intentMismatch = true;
+            node.isDeclared = false;
+            warnings.push(authMismatchFreighter2196Flag({
+              contractId: firstOp.contractId, functionName: firstOp.functionName,
+              expectedAuthorizer: expected, actualAuthArg: node.authorizer,
+              reason: 'The credential owner differs from the declared authorizer.',
+            }));
+          }
+        }
+      }
+    }
+
     if (activeFnDescriptor && activeFnSpec) {
+      const ledger = expiryLedger;
+      for (const field of activeFnDescriptor.fields ?? []) {
+        const last = field.path[field.path.length - 1];
+        const expiry = last === 'live_until_ledger' || last === 'expiration_ledger';
+        const allowance = primaryFunctionName === 'approve' && field.format === 'amount';
+        if (!expiry && !allowance) continue;
+        const extracted = extractValueAtPath(field.path, values, activeFnSpec.inputs, structs, true);
+        if (extracted.status !== 'ok') continue;
+        const value = scValToBigIntSafe(extracted.value);
+        if (value === null) continue;
+        if (allowance && primaryContractId) {
+          const flag = checkInfiniteAllowanceFlag(value, {
+            contractId: primaryContractId, functionName: 'approve', label: field.label,
+          });
+          if (flag) warnings.push(flag);
+        }
+        if (expiry && ledger > 0) {
+          const flag = checkDistantExpiryFlag(value, ledger, distantExpiryLedgers, {
+            source: 'field', label: field.label,
+          });
+          if (flag) warnings.push(flag);
+          // A zero allowance may explicitly revoke access with a past expiration.
+          if (value <= ledger && !(isVerifiedSac && primaryFunctionName === 'approve' &&
+              values[2] && scValToBigIntSafe(values[2]) === 0n)) {
+            unresolvedAuth = true;
+            warnings.push({ code: 'EXPIRED_AUTHORIZATION', severity: 'HIGH',
+              message: 'Authorization expiration is at or before the current ledger.' });
+          }
+        }
+      }
+
       const recon = reconcileSpendingIntent({
         stateChanges: simulation.stateChanges,
         fnDescriptor: activeFnDescriptor,
@@ -1375,6 +1457,8 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   ) {
     status = 'stale';
   } else if (
+    raw.operations.length === 1 &&
+    !unresolvedAuth &&
     !hasSkippedOperations &&
     ledgerProvenanceValid &&
     !unreconciledSpending &&

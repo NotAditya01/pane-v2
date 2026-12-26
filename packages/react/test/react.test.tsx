@@ -70,7 +70,7 @@ function makePreview(status: PaneStatus, overrides?: Partial<PanePreview>): Pane
     effectiveWasmHash: LIVE_HASH,
     manifestHash: '3333333333333333333333333333333333333333333333333333333333333333',
     latestLedger: 900_123,
-    checkedAt: '2026-12-22T12:00:00.000Z',
+    checkedAt: new Date().toISOString(),
     raw: {
       kind: 'TX_V1',
       sourceAccount: MOCK_USER,
@@ -285,6 +285,27 @@ describe('<PanePreviewModal>', () => {
     expect(extractConfirmButtonTag(html)).not.toContain('disabled');
     expect(html).toContain('Simulated at ledger #900123 • 12s ago');
     expect(html).not.toContain('pane-modal__resimulate-prompt');
+  });
+
+  it.each([
+    { error: new Error('failed') },
+    { ageSeconds: 30 },
+    { ageSeconds: Number.NaN },
+    { preview: makePreview('verified', { checkedAt: 'invalid' }) },
+    { preview: makePreview('verified', { raw: { kind: 'TX_V1', operations: [], maxLedger: 900123 } }) },
+    { preview: makePreview('verified', { raw: { kind: 'TX_V1', operations: [], maxTime: '1' } }) },
+    { preview: makePreview('verified', { checkedAt: '2000-01-01T00:00:00Z' }) },
+    { preview: makePreview('verified', { warnings: [
+      { code: 'RESTORE_PREAMBLE_REQUIRED', severity: 'MEDIUM', message: 'Restore' },
+    ] }) },
+    { preview: makePreview('unverified'), blockOn: [] },
+    { preview: makePreview('revoked'), blockOn: [] },
+    { preview: makePreview('stale'), blockOn: [] },
+  ])('disables confirmation for unsafe preview %#', props => {
+    const html = renderToStaticMarkup(
+      <PanePreviewModal preview={makePreview('verified')} onCancel={noop} onConfirm={noop} {...props} />,
+    );
+    expect(extractConfirmButtonTag(html)).toContain('disabled=""');
   });
 
   it('disables Confirm button while loading', () => {

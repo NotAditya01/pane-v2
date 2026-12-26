@@ -49,6 +49,7 @@ import type {
 import { parseSep48Entries, validateDescriptor } from './validator.js';
 import {
   checkScValMatchesType,
+  assertPreimageNetwork,
   decodeXdr,
   extractValueAtPath,
   formatScValRaw,
@@ -930,6 +931,7 @@ export async function describe(
   opts: DescribeOptions = {},
 ): Promise<DescribeResult> {
   const decoded = decodeXdr(txXdr);
+  assertPreimageNetwork(decoded, opts.networkPassphrase ?? Networks.TESTNET);
   const riskFlags: RiskFlag[] = [];
   const invocations: DescribedInvocation[] = [];
   const authEntries: DescribedAuthEntry[] = [];

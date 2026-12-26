@@ -3,11 +3,17 @@ import { bytesToHex, bytesToUtf8, toUint8Array } from './bytes.js';
 import { decodeToMuxedIdMap } from './cap84.js';
 import { formatAmount } from './format.js';
 import { buildContractInstanceLedgerKey } from './resolver.js';
-import { DEFAULT_DISTANT_EXPIRY_LEDGERS, checkDistantExpiryFlag } from './risks.js';
+import {
+  DEFAULT_DISTANT_EXPIRY_LEDGERS,
+  authMismatchFreighter2196Flag,
+  checkDistantExpiryFlag,
+  checkInfiniteAllowanceFlag,
+} from './risks.js';
 import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import { resolveVerifiedSacAsset } from './sac.js';
 import type {
   BalanceDelta,
+  DecodedAuthEntry,
   DecodedAuthInvocation,
   DecodedMuxedRecipient,
   DecodedRawArg,
@@ -22,7 +28,7 @@ import type {
   UnexpectedCall,
   VerifiedEvent,
 } from './types.js';
-import { decodeXdr, formatScValRaw, scAddressToStrKey, scValToBigIntSafe } from './xdr.js';
+import { assertPreimageNetwork, decodeAuthEntries, decodeXdr, formatScValRaw, scAddressToStrKey, scValToBigIntSafe } from './xdr.js';
 
 /**
  * Privileged Soroban contract methods that MUST NOT be silently invoked inside
@@ -459,102 +465,14 @@ function extractBalanceDeltaFromStateChange(
   return {};
 }
 
-function isCallDeclared(
-  contractId: string | undefined,
-  functionName: string | undefined,
-  declaredCalls: DeclaredCallRef[],
-): boolean {
-  if (!functionName) return false;
-  return declaredCalls.some((dc) => {
-    if (dc.functionName !== functionName) return false;
-    if (dc.contractId && contractId && dc.contractId !== contractId) return false;
-    return true;
-  });
-}
-
-function decodeRawArgsWithCap84(scVals: readonly xdr.ScVal[]): {
-  args: DecodedRawArg[];
-  muxedRecipients: DecodedMuxedRecipient[];
-} {
-  const args: DecodedRawArg[] = [];
-  const muxedRecipients: DecodedMuxedRecipient[] = [];
-
-  for (let i = 0; i < scVals.length; i++) {
-    const scVal = scVals[i]!;
-    args.push({
-      index: i,
-      scValType: scVal.type,
-      rawValue: formatScValRaw(scVal),
-      scVal,
-    });
-    const muxed = decodeToMuxedIdMap(scVal);
-    if (muxed) {
-      muxedRecipients.push(muxed);
-    }
-  }
-  return { args, muxedRecipients };
-}
-
-function walkAuthorizedInvocation(
-  inv: xdr.SorobanAuthorizedInvocation,
-  depth: number,
-  declaredCalls: DeclaredCallRef[],
-  unexpectedCalls: UnexpectedCall[],
-  warnings: PaneWarning[],
-): SimulatedAuthNode {
-  const fn = inv.function;
-  const subInvocations = inv.subInvocations.map((sub) =>
-    walkAuthorizedInvocation(sub, depth + 1, declaredCalls, unexpectedCalls, warnings),
-  );
-
-  if (fn.type === 'sorobanAuthorizedFunctionTypeContractFn') {
-    const cfn = fn.contractFn;
-    const contractId = scAddressToStrKey(cfn.contractAddress);
-    const functionName = cfn.functionName.toString();
-    const { args, muxedRecipients } = decodeRawArgsWithCap84(cfn.args);
-    const isPrivileged = PRIVILEGED_AUTH_FUNCTIONS.has(functionName);
-    const isDeclared = isCallDeclared(contractId, functionName, declaredCalls);
-
-    if (isPrivileged && !isDeclared) {
-      const reason = `Undeclared privileged authorization "${functionName}" on contract ${contractId} at auth depth ${depth}.`;
-      unexpectedCalls.push({
-        contractId,
-        functionName,
-        reason,
-        authDepth: depth,
-      });
-      warnings.push({
-        code: 'UNDECLARED_PRIVILEGED_AUTH',
-        severity: 'HIGH',
-        message: reason,
-        details: { contractId, functionName, authDepth: depth },
-      });
-    }
-
-    return {
-      functionType: 'CONTRACT_FN',
-      contractId,
-      functionName,
-      args,
-      subInvocations,
-      isPrivileged,
-      isDeclared,
-      depth,
-      muxedRecipients: muxedRecipients.length > 0 ? muxedRecipients : undefined,
-    };
-  }
-
-  return {
-    functionType:
-      fn.type === 'sorobanAuthorizedFunctionTypeCreateContractV2HostFn'
-        ? 'CREATE_CONTRACT_V2'
-        : 'CREATE_CONTRACT',
-    args: [],
-    subInvocations,
-    isPrivileged: false,
-    isDeclared: false,
-    depth,
-  };
+// Only a root can correspond to a top-level invocation. Compare wire values,
+// including types and muxed IDs, without lossy display formatting.
+function matchesInvocation(inv: DecodedAuthInvocation, call: DeclaredCallRef & { args?: DecodedRawArg[] }) {
+  return inv.functionType === 'CONTRACT_FN' && !!inv.contractId &&
+    inv.contractId === call.contractId && inv.functionName === call.functionName &&
+    (!call.args || (call.args.length === inv.args.length && call.args.every(
+      (arg, i) => arg.scVal.toXdr('base64') === inv.args[i]!.scVal.toXdr('base64'),
+    )));
 }
 
 function walkDecodedAuthInvocation(
@@ -570,7 +488,7 @@ function walkDecodedAuthInvocation(
 
   if (inv.functionType === 'CONTRACT_FN') {
     const isPrivileged = Boolean(inv.functionName && PRIVILEGED_AUTH_FUNCTIONS.has(inv.functionName));
-    const isDeclared = isCallDeclared(inv.contractId, inv.functionName, declaredCalls);
+    const isDeclared = depth === 0 && declaredCalls.some(call => matchesInvocation(inv, call));
     const muxedRecipients: DecodedMuxedRecipient[] = [];
     for (const arg of inv.args) {
       const dec = decodeToMuxedIdMap(arg.scVal);
@@ -626,7 +544,8 @@ async function resolveDynamicSacContractIds(
   networkPassphrase: string,
   extraSacAssets: Array<{ code: string; issuer?: string; isNative?: boolean }> | undefined,
   client: SorobanRpcClient,
-): Promise<Map<string, DynamicSacStatus>> {
+): Promise<{ statusMap: Map<string, DynamicSacStatus>; sacLookupLedger?: number }> {
+  let sacLookupLedger: number | undefined;
   const statusMap = new Map<string, DynamicSacStatus>();
   const toQuery: Array<{ contractId: string; key: xdr.LedgerKey; b64: string }> = [];
 
@@ -643,7 +562,7 @@ async function resolveDynamicSacContractIds(
       statusMap.set(cid, 'unresolved');
     }
   }
-  if (toQuery.length === 0) return statusMap;
+  if (toQuery.length === 0) return { statusMap, sacLookupLedger };
 
   try {
     const resp = await client.getLedgerEntries(toQuery.map((q) => q.key));
@@ -653,9 +572,10 @@ async function resolveDynamicSacContractIds(
       for (const q of toQuery) {
         statusMap.set(q.contractId, 'unresolved');
       }
-      return statusMap;
+      return { statusMap, sacLookupLedger };
     }
 
+    sacLookupLedger = resp.latestLedger;
     for (const q of toQuery) {
       const raw = resp.byKey.get(q.b64);
       if (!raw) {
@@ -691,7 +611,7 @@ async function resolveDynamicSacContractIds(
       statusMap.set(q.contractId, 'unresolved');
     }
   }
-  return statusMap;
+  return { statusMap, sacLookupLedger };
 }
 
 /**
@@ -732,6 +652,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
 
   // H4: Handle standalone SEP-43 HashIDPreimage offline without calling simulateTransaction
   if (decodedPayload?.kind === 'HASH_ID_PREIMAGE_SOROBAN_AUTH' && decodedPayload.preimageAuth) {
+    assertPreimageNetwork(decodedPayload, networkPassphrase);
     const pre = decodedPayload.preimageAuth;
     if (currentLedger !== undefined) {
       const distFlag = checkDistantExpiryFlag(
@@ -753,11 +674,13 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     const authNode = walkDecodedAuthInvocation(
       pre.invocation,
       0,
-      declaredCalls,
+      pre.invocation.functionName ? [{ ...pre.invocation, functionName: pre.invocation.functionName }] : [],
       unexpectedCalls,
       warnings,
     );
 
+    authNode.authorizer = pre.authorizer;
+    authNode.signatureExpirationLedger = pre.signatureExpirationLedger;
     warnings.push({
       code: 'OFFLINE_PREIMAGE_ONLY',
       severity: 'INFO',
@@ -857,38 +780,73 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   }
 
   // H4: Always inspect original transaction auth entries & expiration ledgers independently
-  const refLedger = currentLedger ?? (latestLedger > 0 ? latestLedger : undefined);
+  const refLedger = Math.max(latestLedger, isValidPositiveLedger(currentLedger) ? currentLedger : 0);
+  const operations = decodedPayload?.operations ?? [];
+  const primary = operations[0];
   const originalAuthNodes: SimulatedAuthNode[] = [];
-  if (decodedPayload) {
-    for (const op of decodedPayload.operations) {
-      for (const entry of op.authEntries) {
-        if (entry.signatureExpirationLedger !== undefined && refLedger !== undefined) {
-          const distFlag = checkDistantExpiryFlag(
-            entry.signatureExpirationLedger,
-            refLedger,
-            distantExpiryLedgers,
-            { source: 'credentials' },
-          );
-          if (distFlag) {
-            warnings.push({
-              code: distFlag.code,
-              severity: distFlag.severity,
-              message: distFlag.message,
-              details: distFlag.details,
-            });
-          }
-        }
-        originalAuthNodes.push(
-          walkDecodedAuthInvocation(
-            entry.rootInvocation,
-            0,
-            declaredCalls,
-            unexpectedCalls,
-            warnings,
-          ),
-        );
+  const mismatch = (reason: string) => {
+    if (!primary) return;
+    const { contractId, functionName } = primary;
+    warnings.push(authMismatchFreighter2196Flag({ contractId, functionName, reason }));
+    unexpectedCalls.push({ contractId, functionName, authDepth: 0, reason });
+  };
+
+  const approvals: SimulatedAuthNode[] = [];
+  function collectApprovals(node: SimulatedAuthNode) {
+    if (!node.isDeclared && node.functionName === 'approve' && node.contractId) approvals.push(node);
+    node.subInvocations.forEach(collectApprovals);
+  }
+
+  // Report risks from the actual authorization, even if the operation itself
+  // requested a smaller amount or an earlier expiry and the preview is blocked.
+  function inspectUnexpectedApproval(node: SimulatedAuthNode) {
+    if (node.contractId && verifiedSacSet.has(node.contractId)) {
+      const amount = node.args[2]?.scVal;
+      const expiration = node.args[3]?.scVal;
+      if (amount?.type === 'scvI128') {
+        const flag = checkInfiniteAllowanceFlag(scValToBigIntSafe(amount)!, {
+          contractId: node.contractId, functionName: 'approve', label: 'Authorized allowance',
+        });
+        if (flag) warnings.push(flag);
+      }
+      if (expiration?.type === 'scvU32' && refLedger > 0) {
+        const flag = checkDistantExpiryFlag(expiration.u32, refLedger, distantExpiryLedgers, {
+          source: 'field', label: 'Authorized expiration',
+        });
+        if (flag) warnings.push(flag);
       }
     }
+  }
+
+  function inspectEntry(entry: DecodedAuthEntry, op: typeof primary): SimulatedAuthNode {
+    const expiry = entry.signatureExpirationLedger;
+    if (expiry !== undefined && refLedger > 0) {
+      const flag = checkDistantExpiryFlag(expiry, refLedger, distantExpiryLedgers, { source: 'credentials' });
+      if (flag) warnings.push(flag);
+      if (expiry <= refLedger) mismatch('Authorization credentials have expired.');
+    }
+
+    const node = walkDecodedAuthInvocation(
+      entry.rootInvocation, 0, op ? [op] : declaredCalls, unexpectedCalls, warnings,
+    );
+    collectApprovals(node);
+    node.authorizer = entry.authorizer;
+    node.signatureExpirationLedger = expiry;
+    if (op) {
+      if (!node.isDeclared || node.subInvocations.length) {
+        mismatch('Authorization arguments, target or nested invocations differ from the operation.');
+      }
+      if (!entry.authorizer || entry.credentialsKind === 'UNKNOWN' ||
+          entry.credentialsKind === 'SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES') {
+        mismatch('Cannot verify the authorization credentials or delegation chain.');
+      }
+    }
+    return node;
+  }
+
+  for (const op of operations) {
+    if (op.authEntries.length > 1) mismatch('Multiple authorization roots for a single declared call.');
+    for (const entry of op.authEntries) originalAuthNodes.push(inspectEntry(entry, op));
   }
 
   if (typeof sim.error === 'string' && sim.error.length > 0) {
@@ -1036,66 +994,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     }
   }
 
-  const sacStatusByContract = await resolveDynamicSacContractIds(
-    candidateSacContracts,
-    verifiedSacSet,
-    networkPassphrase,
-    extraSacAssets,
-    client,
-  );
-
-  // 2. Ground-truth stateChanges[] balance deltas + H5 contract upgrade detection + H6 malformed check
-  const stateChanges: BalanceDelta[] = [];
-  for (const { sc, before, after } of parsedStateChanges) {
-    const beforeData = before.state === 'ok' ? before.data : null;
-    const afterData = after.state === 'ok' ? after.data : null;
-
-    // H5: Detect ContractInstance executable or CAP-85 executable tag mutations
-    const upgrade = detectUpgradeFromStateChange(beforeData, afterData);
-    if (upgrade) {
-      upgradeDetected = true;
-      unexpectedCalls.push({
-        contractId: upgrade.contractId,
-        functionName: 'update_executable',
-        reason: upgrade.reason,
-        authDepth: 0,
-      });
-      warnings.push({
-        code: 'UNDECLARED_CONTRACT_UPGRADE',
-        severity: 'HIGH',
-        message: upgrade.reason,
-        details: { contractId: upgrade.contractId },
-      });
-    }
-
-    const res = extractBalanceDeltaFromStateChange(
-      sc,
-      before,
-      after,
-      networkPassphrase,
-      sacStatusByContract,
-      extraSacAssets,
-    );
-    if (res.malformed) {
-      malformedEvidence = true;
-      warnings.push({
-        code: 'MALFORMED_SIMULATION_XDR',
-        severity: 'HIGH',
-        message: res.malformed,
-      });
-    } else if (res.unresolvedSac) {
-      unresolvedSacEvidence = true;
-      warnings.push({
-        code: 'UNRESOLVED_SAC_EVIDENCE',
-        severity: 'MEDIUM',
-        message: res.unresolvedSac,
-      });
-    } else if (res.delta) {
-      stateChanges.push(res.delta);
-    }
-  }
-
-  // 3. H3: Strictly validate sim.results container before walking results[0].auth[*]
+  // 2. H3: Strictly validate sim.results container before walking results[0].auth[*]
   const authTree: SimulatedAuthNode[] = [];
   let hasExecutionResults = false;
 
@@ -1153,44 +1052,19 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
               continue;
             }
 
-            const creds = authEntry.credentials;
-            let sigExpLedger: number | undefined;
-            if (creds.type === 'sorobanCredentialsAddress') {
-              sigExpLedger = creds.address.signatureExpirationLedger;
-            } else if (creds.type === 'sorobanCredentialsAddressV2') {
-              sigExpLedger = creds.addressV2.signatureExpirationLedger;
-            } else if (creds.type === 'sorobanCredentialsAddressWithDelegates') {
-              sigExpLedger =
-                creds.addressWithDelegates.addressCredentials.signatureExpirationLedger;
-            }
-
-            if (sigExpLedger !== undefined && refLedger !== undefined) {
-              const distFlag = checkDistantExpiryFlag(
-                sigExpLedger,
-                refLedger,
-                distantExpiryLedgers,
-                { source: 'credentials' },
-              );
-              if (distFlag) {
-                warnings.push({
-                  code: distFlag.code,
-                  severity: distFlag.severity,
-                  message: distFlag.message,
-                  details: distFlag.details,
-                });
-              }
-            }
-
-            authTree.push(
-              walkAuthorizedInvocation(
-                authEntry.rootInvocation,
-                0,
-                declaredCalls,
-                unexpectedCalls,
-                warnings,
-              ),
+            const [entry] = decodeAuthEntries(
+              [authEntry], primary?.effectiveSource ?? '', Boolean(primary?.operationSource),
             );
+            authTree.push(inspectEntry(entry!, primary));
+            // Enforce may return no echo. When present it must describe the same credential.
+            const original = primary?.authEntries[0];
+            if (original && (original.credentialsKind !== entry!.credentialsKind ||
+                original.authorizer !== entry!.authorizer || original.nonce !== entry!.nonce ||
+                original.signatureExpirationLedger !== entry!.signatureExpirationLedger)) {
+              mismatch('Simulation changed the authorization credential.');
+            }
           }
+          if (authTree.length > 1) mismatch('Simulation returned extra authorization roots.');
         }
 
         if (
@@ -1217,6 +1091,67 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
 
   if (authTree.length === 0 && originalAuthNodes.length > 0) {
     authTree.push(...originalAuthNodes);
+  }
+
+  for (const approval of approvals) candidateSacContracts.add(approval.contractId!);
+  const { statusMap: sacStatusByContract, sacLookupLedger } = await resolveDynamicSacContractIds(
+    candidateSacContracts,
+    verifiedSacSet,
+    networkPassphrase,
+    extraSacAssets,
+    client,
+  );
+  approvals.forEach(inspectUnexpectedApproval);
+
+  // 3. Ground-truth stateChanges[] balance deltas + H5 contract upgrade detection + H6 malformed check
+  const stateChanges: BalanceDelta[] = [];
+  for (const { sc, before, after } of parsedStateChanges) {
+    const beforeData = before.state === 'ok' ? before.data : null;
+    const afterData = after.state === 'ok' ? after.data : null;
+
+    // H5: Detect ContractInstance executable or CAP-85 executable tag mutations
+    const upgrade = detectUpgradeFromStateChange(beforeData, afterData);
+    if (upgrade) {
+      upgradeDetected = true;
+      unexpectedCalls.push({
+        contractId: upgrade.contractId,
+        functionName: 'update_executable',
+        reason: upgrade.reason,
+        authDepth: 0,
+      });
+      warnings.push({
+        code: 'UNDECLARED_CONTRACT_UPGRADE',
+        severity: 'HIGH',
+        message: upgrade.reason,
+        details: { contractId: upgrade.contractId },
+      });
+    }
+
+    const res = extractBalanceDeltaFromStateChange(
+      sc,
+      before,
+      after,
+      networkPassphrase,
+      sacStatusByContract,
+      extraSacAssets,
+    );
+    if (res.malformed) {
+      malformedEvidence = true;
+      warnings.push({
+        code: 'MALFORMED_SIMULATION_XDR',
+        severity: 'HIGH',
+        message: res.malformed,
+      });
+    } else if (res.unresolvedSac) {
+      unresolvedSacEvidence = true;
+      warnings.push({
+        code: 'UNRESOLVED_SAC_EVIDENCE',
+        severity: 'MEDIUM',
+        message: res.unresolvedSac,
+      });
+    } else if (res.delta) {
+      stateChanges.push(res.delta);
+    }
   }
 
   // 4. Parse events[]: process system upgrade events (H5), discard diagnostic events,
@@ -1324,6 +1259,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   return {
     ok: !malformedEvidence,
     latestLedger,
+    sacLookupLedger,
     minResourceFee: typeof sim.minResourceFee === 'string' ? sim.minResourceFee : undefined,
     stateChanges,
     rawStateChangeCount: rawStateChanges.length,

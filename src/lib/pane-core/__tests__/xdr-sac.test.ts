@@ -11,7 +11,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { describe as describeSuite, expect, it } from 'vitest';
-import { describe as paneDescribe, decodeXdr } from '../index.js';
+import { describe as paneDescribe, decodeXdr, hexToBytes, sha256Utf8Hex } from '../index.js';
 
 const INNER_SOURCE = Keypair.random().publicKey();
 const FEE_SOURCE = Keypair.random().publicKey();
@@ -162,7 +162,7 @@ describeSuite('XDR decoding (Tx v0, Tx v1, FeeBump, SEP-43 HashIDPreimage)', () 
   it('decodes SEP-43 HashIDPreimage (legacy ENVELOPE_TYPE_SOROBAN_AUTHORIZATION) and forces raw fallback per §5.2', async () => {
     const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
       new xdr.HashIdPreimageSorobanAuthorization({
-        networkId: Buffer.alloc(32, 7),
+        networkId: hexToBytes(sha256Utf8Hex(Networks.TESTNET)),
         nonce: xdr.Int64.fromString('42'),
         signatureExpirationLedger: 1_000_000,
         invocation: new xdr.SorobanAuthorizedInvocation({

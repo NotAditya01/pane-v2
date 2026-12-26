@@ -269,6 +269,9 @@ export interface DecodedXdrPayload {
   sourceAccount?: string;
   /** For FEE_BUMP, the fee source account (kept separate from inner source). */
   feeSourceAccount?: string;
+  /** Transaction upper bounds, when nonzero. */
+  maxTime?: string;
+  maxLedger?: number;
   operations: DecodedInvokeOperation[];
   skippedOperations?: SkippedOperation[];
   /** Populated for SEP-43 HashIDPreimage single-entry signing. */
@@ -557,6 +560,9 @@ export interface BalanceDelta {
 }
 
 export interface SimulatedAuthNode {
+  /** Credential evidence on an authorization root. */
+  authorizer?: string;
+  signatureExpirationLedger?: number;
   functionType: 'CONTRACT_FN' | 'CREATE_CONTRACT' | 'CREATE_CONTRACT_V2';
   contractId?: string;
   functionName?: string;
@@ -604,6 +610,8 @@ export interface SimulateDiffOptions {
 }
 
 export interface SimulateDiffResult {
+  /** Newer contract lookup evidence must not overwrite the simulation ledger. */
+  sacLookupLedger?: number;
   ok: boolean;
   latestLedger: number;
   minResourceFee?: string;

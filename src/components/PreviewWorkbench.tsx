@@ -16,14 +16,10 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Address, Networks, xdr } from '@stellar/stellar-sdk';
 import { PaneCard, PanePreviewModal } from '@pane/react';
 import { languages, translate, type Lang } from '../lib/i18n';
 import {
-  buildContractInstanceLedgerKey,
-  buildRegistryRevokedHashKey,
-  createGuardedSigner,
-  hexToBytes,
+  isPreviewApprovable,
   isInfiniteAllowance,
   PaneBlockedError,
   type DescribeResult,
@@ -31,7 +27,6 @@ import {
   type DescribedInvocation,
   type PanePreview,
   type RiskFlag,
-  type SorobanRpcClient,
 } from '../lib/pane-core';
 import {
   PANE_TESTNET_REGISTRY_ID,
@@ -80,8 +75,7 @@ type V2Envelope = {
 type SignGateOutcome =
   | { kind: 'approved'; txPreview: string }
   | { kind: 'blocked'; status: PanePreview['status']; reason: string }
-  | { kind: 'cancelled'; reason: string }
-  | { kind: 'error'; message: string };
+  | { kind: 'cancelled'; reason: string };
 
 function getResultKey(r?: DescribeResult) {
   const first = r?.invocations[0] ?? r?.authEntries[0]?.root.invocation;
@@ -112,164 +106,6 @@ function isFieldInfiniteAllowance(
   });
 }
 
-function buildSimulatedGateRpcClient(
-  preview: PanePreview,
-  registryId: string,
-): {
-  rpcClient: SorobanRpcClient;
-  manifest?: { version: 1; wasm_hashes: string[]; functions: Record<string, { intent: string }> };
-  curators?: string[];
-  registryContractId?: string;
-  skipSimulation: boolean;
-} {
-  const primaryContractId =
-    preview.raw.operations[0]?.contractId ??
-    preview.raw.preimageAuth?.invocation.contractId ??
-    preview.intent.contractId;
-  const primaryFn =
-    preview.raw.operations[0]?.functionName ??
-    preview.raw.preimageAuth?.invocation.functionName ??
-    preview.intent.functionName ??
-    'invoke';
-
-  if (preview.status === 'revoked' && primaryContractId && preview.effectiveWasmHash) {
-    const wasmHash = preview.effectiveWasmHash;
-    const revokingCurator = preview.quorumReport?.revokingCurator;
-    const manifestDoc = {
-      version: 1 as const,
-      wasm_hashes: [wasmHash],
-      functions: {
-        [primaryFn]: { intent: preview.intent.headline || `Call ${primaryFn}` },
-      },
-    };
-    const instanceKey = buildContractInstanceLedgerKey(primaryContractId);
-    const instanceData = xdr.LedgerEntryData.contractData(
-      new xdr.ContractDataEntry({
-        ext: xdr.ExtensionPoint.v0(),
-        contract: Address.fromString(primaryContractId).toScAddress(),
-        key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent,
-        val: xdr.ScVal.scvContractInstance(
-          new xdr.ScContractInstance({
-            executable: xdr.ContractExecutable.contractExecutableWasm(hexToBytes(wasmHash)),
-            storage: [],
-          }),
-        ),
-      }),
-    );
-
-    const entriesMap = new Map<string, string>();
-    entriesMap.set(instanceKey.toXdr('base64'), instanceData.toXdr('base64'));
-
-    const curators = revokingCurator ? [revokingCurator] : undefined;
-    const effectiveRegistryId = registryId || primaryContractId;
-
-    const rpcClient: SorobanRpcClient = {
-      rpcUrl: 'fixture://pane-sign-gate',
-      async getLedgerEntries(keys) {
-        const entries = [];
-        const byKey = new Map();
-        for (const k of keys) {
-          const b64 = k.toXdr('base64');
-          const matchedXdr = entriesMap.get(b64);
-          if (matchedXdr) {
-            const item = { key: b64, xdr: matchedXdr, lastModifiedLedgerSeq: 1 };
-            entries.push(item);
-            byKey.set(b64, item);
-            continue;
-          }
-          // Match any RevokedHash lookup for the revoking curator during simulated dry-run
-          if (
-            revokingCurator &&
-            k.type === 'contractData' &&
-            k.contractData.key.type === 'scvVec' &&
-            k.contractData.key.vec?.[0]?.type === 'scvSymbol' &&
-            k.contractData.key.vec[0].sym.toString() === 'RevokedHash'
-          ) {
-            const revokedEntry = xdr.LedgerEntryData.contractData(
-              new xdr.ContractDataEntry({
-                ext: xdr.ExtensionPoint.v0(),
-                contract: Address.fromString(effectiveRegistryId).toScAddress(),
-                key: k.contractData.key,
-                durability: xdr.ContractDataDurability.persistent,
-                val: xdr.ScVal.scvBool(true),
-              }),
-            );
-            const item = { key: b64, xdr: revokedEntry.toXdr('base64'), lastModifiedLedgerSeq: 1 };
-            entries.push(item);
-            byKey.set(b64, item);
-          }
-        }
-        return { latestLedger: 1, minLedger: 1, entries, byKey };
-      },
-      async simulateTransaction() {
-        return { latestLedger: 1, results: [], events: [], stateChanges: [] };
-      },
-    };
-
-    // Keep buildRegistryRevokedHashKey referenced for structural parity
-    void buildRegistryRevokedHashKey;
-
-    return {
-      rpcClient,
-      manifest: manifestDoc,
-      curators,
-      registryContractId: effectiveRegistryId,
-      skipSimulation: true,
-    };
-  }
-
-  if (preview.status === 'intent_mismatch' && primaryContractId) {
-    const unexpectedAuth = new xdr.SorobanAuthorizationEntry({
-      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
-      rootInvocation: new xdr.SorobanAuthorizedInvocation({
-        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-          new xdr.InvokeContractArgs({
-            contractAddress: Address.fromString(primaryContractId).toScAddress(),
-            functionName: 'set_admin',
-            args: [],
-          }),
-        ),
-        subInvocations: [],
-      }),
-    }).toXdr('base64');
-
-    const rpcClient: SorobanRpcClient = {
-      rpcUrl: 'fixture://pane-sign-gate',
-      async getLedgerEntries() {
-        return { latestLedger: 1, minLedger: 1, entries: [], byKey: new Map() };
-      },
-      async simulateTransaction() {
-        return {
-          latestLedger: 1,
-          minResourceFee: '100',
-          results: [{ auth: [unexpectedAuth], xdr: xdr.ScVal.scvVoid().toXdr('base64') }],
-          events: [],
-          stateChanges: [],
-        };
-      },
-    };
-    return { rpcClient, skipSimulation: false };
-  }
-
-  const rpcClient: SorobanRpcClient = {
-    rpcUrl: 'fixture://pane-sign-gate',
-    async getLedgerEntries() {
-      return { latestLedger: 1, minLedger: 1, entries: [], byKey: new Map() };
-    },
-    async simulateTransaction() {
-      return {
-        latestLedger: 1,
-        minResourceFee: '100',
-        results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXdr('base64') }],
-        events: [],
-        stateChanges: [],
-      };
-    },
-  };
-  return { rpcClient, skipSimulation: true };
-}
-
 export function PreviewWorkbench({
   demos,
   initialDemo = 0,
@@ -286,18 +122,15 @@ export function PreviewWorkbench({
   const [network, setNetwork] = useState<'testnet' | 'mainnet'>('testnet');
   const [revoked, setRevoked] = useState(false);
   const [result, setResult] = useState<DescribeResult>();
-  const [v2Result, setV2Result] = useState<V2Envelope>();
+  const [v2Result, setV2Result] = useState<V2Envelope & { id: number; input: string }>();
   const [error, setError] = useState('');
   const [v2Error, setV2Error] = useState('');
   const [busy, setBusy] = useState(false);
   const [v2Busy, setV2Busy] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
 
-  const [gateModalOpen, setGateModalOpen] = useState(false);
-  const [gateModalPreview, setGateModalPreview] = useState<PanePreview | null>(null);
-  const [gateBusy, setGateBusy] = useState(false);
+  const [gatePreview, setGatePreview] = useState<PanePreview | null>(null);
   const [gateOutcome, setGateOutcome] = useState<SignGateOutcome | null>(null);
-  const gateDecisionRef = useRef<((approved: boolean) => void) | null>(null);
 
   const current = useRef(0);
   const v2Current = useRef(0);
@@ -305,14 +138,9 @@ export function PreviewWorkbench({
   const selected = network === 'testnet' ? demos.indexOf(tx.replace(/\s/g, '')) : -1;
   const resultKey = `${selected}-${network}-${revoked}-${result?.trust?.state ?? 'none'}-${getResultKey(result)}`;
 
-  function closeGateModal(decision?: boolean) {
-    setGateModalOpen(false);
-    const resolver = gateDecisionRef.current;
-    gateDecisionRef.current = null;
-    if (resolver && decision !== undefined) {
-      resolver(decision);
-    }
-  }
+  const gateInput = JSON.stringify([tx, network, revoked]);
+  const currentPreview = v2Result?.input === gateInput && v2Result.id === v2Current.current &&
+    !v2Error && !v2Busy ? v2Result.preview : null;
 
   function reset() {
     current.current++;
@@ -325,7 +153,7 @@ export function PreviewWorkbench({
     setV2Error('');
     setRevoked(false);
     setGateOutcome(null);
-    closeGateModal(false);
+    setGatePreview(null);
   }
 
   async function runV1(txXdr: string, net: 'testnet' | 'mainnet', skipCache = false, demoRevoked = false) {
@@ -358,6 +186,9 @@ export function PreviewWorkbench({
 
   async function runV2(txXdr: string, net: 'testnet' | 'mainnet', demoRevoked = false) {
     const id = ++v2Current.current;
+    setV2Result(undefined);
+    setGatePreview(null);
+    setGateOutcome(null);
     setV2Busy(true);
     setV2Error('');
     try {
@@ -369,7 +200,10 @@ export function PreviewWorkbench({
       const text = await response.text();
       if (v2Current.current === id) {
         if (response.ok) {
-          setV2Result(parsePanePreview<V2Envelope>(text));
+          setV2Result({
+            ...parsePanePreview<V2Envelope>(text),
+            id, input: JSON.stringify([txXdr, net, demoRevoked]),
+          });
         } else {
           setV2Result(undefined);
           let errMsg = 'v2 preview unavailable.';
@@ -403,6 +237,11 @@ export function PreviewWorkbench({
     void runV1(txXdr, net, skipCache, demoRevoked);
     if (includeV2) {
       void runV2(txXdr, net, demoRevoked);
+    } else {
+      v2Current.current++;
+      setV2Result(undefined);
+      setV2Busy(false);
+      setGatePreview(null);
     }
   }
 
@@ -419,64 +258,29 @@ export function PreviewWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demos, safeInitial]);
 
-  async function handleTrySignGate() {
-    if (!v2Result?.preview || gateBusy) return;
-    const activePreview = v2Result.preview;
-    setGateBusy(true);
-    setGateOutcome(null);
-
-    const networkPassphrase = network === 'mainnet' ? Networks.PUBLIC : Networks.TESTNET;
-    const simulatedGate = buildSimulatedGateRpcClient(activePreview, PANE_TESTNET_REGISTRY_ID);
-
-    // Explicitly simulated dry-run wallet signer: zero real keys, zero signatures, zero broadcasts.
-    const simulatedWalletSign = async (signedXdr: string) => ({
-      simulated: true as const,
-      txPreview: `${signedXdr.slice(0, 20)}…${signedXdr.slice(-12)}`,
+  // Dry run only. Apply the signer's policy to the exact API result on screen.
+  // Rebuilding with a synthetic RPC would approve a different transaction review.
+  function handleTrySignGate() {
+    if (!currentPreview) return;
+    setGatePreview(currentPreview);
+    setGateOutcome(isPreviewApprovable(currentPreview) ? null : {
+      kind: 'blocked',
+      status: currentPreview.status,
+      reason: currentPreview.status === 'verified'
+        ? 'Re-simulate before signing.'
+        : new PaneBlockedError(currentPreview).reason,
     });
+  }
 
-    const guardedSign = createGuardedSigner(simulatedWalletSign, {
-      networkPassphrase,
-      rpcClient: simulatedGate.rpcClient,
-      manifest: simulatedGate.manifest,
-      curators: simulatedGate.curators,
-      registryContractId: simulatedGate.registryContractId,
-      skipWasmInspect: true,
-      skipSimulation: simulatedGate.skipSimulation,
-      onPreview: async () =>
-        new Promise<boolean>((resolve) => {
-          gateDecisionRef.current = resolve;
-          setGateModalPreview(activePreview);
-          setGateModalOpen(true);
-        }),
-    });
-
-    try {
-      const signed = await guardedSign(tx.replace(/\s/g, ''));
-      setGateOutcome({ kind: 'approved', txPreview: signed.txPreview });
-    } catch (err) {
-      if (err instanceof PaneBlockedError) {
-        if (err.reason === 'cancelled') {
-          setGateOutcome({
-            kind: 'cancelled',
-            reason: 'Simulated signing cancelled before reaching the wallet signer.',
-          });
-        } else {
-          setGateOutcome({
-            kind: 'blocked',
-            status: activePreview.status,
-            reason: err.reason,
-          });
-          setGateModalPreview(activePreview);
-          setGateModalOpen(true);
-        }
-      } else {
-        setGateOutcome({
-          kind: 'error',
-          message: err instanceof Error ? err.message : 'Sign gate check failed.',
-        });
-      }
-    } finally {
-      setGateBusy(false);
+  function finishDryRun(approved?: PanePreview) {
+    setGatePreview(null);
+    if (!currentPreview || currentPreview !== gatePreview || v2Result?.id !== v2Current.current) return;
+    if (!isPreviewApprovable(currentPreview)) return;
+    if (!approved) {
+      setGateOutcome({ kind: 'cancelled', reason: 'Simulated signing cancelled before reaching the wallet signer.' });
+    } else if (approved === currentPreview) {
+      const input = tx.replace(/\s/g, '');
+      setGateOutcome({ kind: 'approved', txPreview: input.slice(0, 20) + '…' + input.slice(-12) });
     }
   }
 
@@ -649,14 +453,14 @@ export function PreviewWorkbench({
                         <button
                           type="button"
                           className="primary"
-                          disabled={gateBusy || v2Busy}
-                          onClick={() => void handleTrySignGate()}
+                          disabled={!currentPreview}
+                          onClick={handleTrySignGate}
                         >
                           <Wallet className="icon-sm" aria-hidden="true" />
                           <span>Try Wallet Sign Gate</span>
                         </button>
                         <span className="text-[14px] text-[var(--muted)]">
-                          Simulated dry-run via <code className="mono">createGuardedSigner()</code> —
+                          Simulated dry-run using the guarded signer policy —
                           no real wallet keys, signatures, or broadcasts.
                         </span>
                       </div>
@@ -677,7 +481,7 @@ export function PreviewWorkbench({
                         <div className="risk-notice-body">
                           <div className="risk-notice-head">
                             <span className="risk-notice-title">
-                              Signing blocked by PaneBlockedError
+                              Signing blocked by Pane
                             </span>
                             <span className="risk-notice-code">{gateOutcome.status}</span>
                           </div>
@@ -697,7 +501,7 @@ export function PreviewWorkbench({
                             <span className="risk-notice-code">NO REAL SIGNATURE</span>
                           </div>
                           <div>
-                            Guarded signer passed the preview gate for{' '}
+                            Simulated approval passed the preview gate for{' '}
                             <code className="mono">{gateOutcome.txPreview}</code>. No wallet keys
                             were touched and nothing was broadcast.
                           </div>
@@ -712,12 +516,6 @@ export function PreviewWorkbench({
                       </div>
                     )}
 
-                    {gateOutcome?.kind === 'error' && (
-                      <div role="alert" className="risk-notice tone-bad mt-0">
-                        <ShieldAlert className="icon-sm mt-0.5 shrink-0" aria-hidden="true" />
-                        <div className="risk-notice-body">{gateOutcome.message}</div>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <p>{t('Run preview to inspect the transaction.')}</p>
@@ -1113,13 +911,14 @@ export function PreviewWorkbench({
       </ScrollReveal>
 
       <PanePreviewModal
-        open={gateModalOpen}
-        preview={gateModalPreview}
+        open={!!gatePreview && currentPreview === gatePreview}
+        preview={gatePreview}
         title="Simulated Wallet Sign Gate (Dry-Run)"
         confirmLabel="Simulate Sign"
         cancelLabel="Close"
-        onConfirm={() => closeGateModal(true)}
-        onCancel={() => closeGateModal(false)}
+        onConfirm={finishDryRun}
+        onCancel={() => finishDryRun()}
+        onResimulate={() => void runV2(tx, network, revoked)}
       />
     </div>
   );

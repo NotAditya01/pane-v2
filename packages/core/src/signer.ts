@@ -13,7 +13,46 @@ export type PanePreviewStatus = PaneStatus;
 export const DEFAULT_BLOCK_ON: readonly PanePreviewStatus[] = [
   'intent_mismatch',
   'revoked',
+  'stale',
+  'unverified',
 ] as const;
+
+export const PREVIEW_MAX_AGE_SECONDS = 30;
+
+export function requiresRestoration(preview: PanePreview): boolean {
+  return Boolean(preview.simulation?.restorePreamble) || preview.warnings.some(
+    w => w.code === 'RESTORE_PREAMBLE' || w.code === 'RESTORE_PREAMBLE_REQUIRED',
+  );
+}
+
+/** Always check wall time again at the point of consent, including after an async prompt. */
+export function isPreviewFresh(preview: PanePreview, limit = PREVIEW_MAX_AGE_SECONDS): boolean {
+  const now = Date.now();
+  const elapsed = now - Date.parse(preview.checkedAt);
+  const { maxTime, maxLedger } = preview.raw;
+  const ledger = preview.latestLedger;
+  const expired = (bound?: number) => bound !== undefined &&
+    (!Number.isSafeInteger(bound) || !Number.isSafeInteger(ledger) || !ledger || ledger < 0 || ledger >= bound);
+  return Number.isFinite(limit) && elapsed >= 0 &&
+    elapsed < Math.min(limit, PREVIEW_MAX_AGE_SECONDS) * 1000 &&
+    (maxTime === undefined || (/^\d+$/.test(maxTime) && BigInt(Math.floor(now / 1000)) < BigInt(maxTime))) &&
+    !expired(maxLedger) &&
+    !preview.authTree.some(root => expired(root.signatureExpirationLedger)) &&
+    !preview.raw.operations.some(op => op.authEntries.some(entry => expired(entry.signatureExpirationLedger)));
+}
+
+export function isPreviewApprovable(preview: PanePreview, blockOn: readonly PaneStatus[] = []): boolean {
+  return preview.status === 'verified' && !blockOn.includes(preview.status) &&
+    preview.intent.mode === 'described' && !requiresRestoration(preview) && isPreviewFresh(preview);
+}
+
+// Preserve typed XDR, including non-display arguments, across the approval callback.
+function approvalSnapshot(preview: PanePreview): string {
+  return JSON.stringify(preview, function (key, value) {
+    if (key === 'scVal') return this[key].toXdr('base64');
+    return typeof value === 'bigint' ? value.toString() : value;
+  });
+}
 
 const SEVERITY_RANK: Readonly<Record<RiskSeverity, number>> = {
   HIGH: 3,
@@ -119,12 +158,17 @@ export function createGuardedSigner<TOpts = unknown, TRes = unknown>(
   signFn: SignTransactionFn<TOpts, TRes>,
   options: GuardedSignerOptions,
 ): GuardedSigner<TOpts, TRes> {
-  const blockList = new Set<PanePreviewStatus>(options.blockOn ?? DEFAULT_BLOCK_ON);
+  const blockOn = [...(options.blockOn ?? [])];
+  const { networkPassphrase, onPreview } = options;
 
   return async function guardedSign(xdr: string, opts?: TOpts): Promise<TRes> {
+    const wallet = opts as { networkPassphrase?: string; address?: string } | undefined;
+    const currentLedger = options.currentLedger;
+    const address = wallet?.address;
+    const network = wallet?.networkPassphrase;
     const preview = await buildPreview({
       xdr,
-      networkPassphrase: options.networkPassphrase,
+      networkPassphrase,
       rpcUrl: options.rpcUrl,
       rpcClient: options.rpcClient,
       fetchFn: options.fetchFn,
@@ -136,20 +180,31 @@ export function createGuardedSigner<TOpts = unknown, TRes = unknown>(
       skipSimulation: options.skipSimulation,
       skipWasmInspect: options.skipWasmInspect,
       extraSacAssets: options.extraSacAssets,
-      currentLedger: options.currentLedger,
+      currentLedger,
       distantExpiryLedgers: options.distantExpiryLedgers,
     });
 
-    if (blockList.has(preview.status)) {
-      throw new PaneBlockedError(preview);
-    }
-
-    if (options.onPreview) {
-      const approved = await options.onPreview(preview);
-      if (approved === false) {
-        throw new PaneBlockedError(preview, 'cancelled');
+    function checkApprovalInputs() {
+      if (!isPreviewApprovable(preview, blockOn)) throw new PaneBlockedError(preview);
+      if (options.currentLedger !== currentLedger) {
+        throw new PaneBlockedError(preview, 'Ledger changed during approval. Re-simulate before signing.');
+      }
+      if (!networkPassphrase || options.networkPassphrase !== networkPassphrase ||
+          (network !== undefined && network !== networkPassphrase) ||
+          wallet?.networkPassphrase !== network || wallet?.address !== address) {
+        throw new PaneBlockedError(preview, 'Wallet inputs do not match the preview.');
       }
     }
+
+    checkApprovalInputs();
+    const snapshot = approvalSnapshot(preview);
+    if (!onPreview || (await onPreview(preview)) !== true) {
+      throw new PaneBlockedError(preview, 'cancelled');
+    }
+    if (snapshot !== approvalSnapshot(preview)) {
+      throw new PaneBlockedError(preview, 'Preview changed during approval.');
+    }
+    checkApprovalInputs();
 
     if (arguments.length >= 2) {
       return await signFn(xdr, opts);

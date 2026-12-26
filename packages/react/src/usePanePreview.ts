@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { buildPreview } from '@pane/core';
 import type {
   DescriptorDocument,
@@ -59,169 +59,60 @@ function createAbortAwareFetch(
  * and live TOCTOU freshness tracking (`ageSeconds`).
  */
 export function usePanePreview(options: UsePanePreviewOptions): UsePanePreviewResult {
-  const {
-    xdr,
-    networkPassphrase,
-    rpcUrl,
-    rpcClient,
-    fetchFn,
-    manifest,
-    registryUrl,
-    curators,
-    quorum,
-    registryContractId,
-    skipSimulation,
-    skipWasmInspect,
-    extraSacAssets,
-    currentLedger,
-    distantExpiryLedgers,
-    enabled = true,
-  } = options;
+  const { enabled = true, xdr, rpcClient, fetchFn, ...inputs } = options;
+  const [refreshTick, setRefreshTick] = useState(0);
+  const refresh = useCallback(() => setRefreshTick(t => t + 1), []);
 
-  const [preview, setPreview] = useState<PanePreview | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<Error | null>(null);
-  const [ageSeconds, setAgeSeconds] = useState<number>(0);
-  const [refreshTick, setRefreshTick] = useState<number>(0);
-
-  const requestIdRef = useRef<number>(0);
-
-  // Stabilize array/object dependencies so inline literals do not trigger infinite loops.
-  const curatorsKey = useMemo(() => (curators ? curators.join('\u0000') : ''), [curators]);
-  const manifestKey = useMemo(() => {
-    if (!manifest) return '';
-    return typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
-  }, [manifest]);
-  const extraSacKey = useMemo(
-    () => (extraSacAssets ? JSON.stringify(extraSacAssets) : ''),
-    [extraSacAssets],
-  );
-
-  const latestRef = useRef({
-    manifest,
-    curators,
-    extraSacAssets,
-    rpcClient,
-    fetchFn,
-  });
-  latestRef.current = {
-    manifest,
-    curators,
-    extraSacAssets,
-    rpcClient,
-    fetchFn,
-  };
-
-  const refresh = useCallback(() => {
-    setRefreshTick((t) => t + 1);
-  }, []);
+  // Snapshot value options (including inline arrays) separately from services.
+  // Key the result during render, so a previous success is never exposed while
+  // waiting for effect cleanup, even across A -> B -> A or disable -> enable.
+  const key = JSON.stringify(inputs);
+  const request = useMemo(() => enabled && xdr ? {
+    ...JSON.parse(key) as typeof inputs, xdr, rpcClient, fetchFn,
+  } : null, [enabled, xdr, key, rpcClient, fetchFn, refreshTick]);
+  const [result, setResult] = useState<{
+    request: typeof request;
+    preview: PanePreview | null;
+    error: Error | null;
+  } | null>(null);
 
   useEffect(() => {
-    if (!enabled || !xdr) {
-      requestIdRef.current += 1;
-      setLoading(false);
-      if (!xdr) {
-        setPreview(null);
-        setError(null);
-        setAgeSeconds(0);
-      }
-      return;
-    }
-
+    setResult(null);
+    if (!request) return;
     let cancelled = false;
-    const requestId = ++requestIdRef.current;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
-
-    setLoading(true);
-    setError(null);
-
-    const {
-      manifest: currentManifest,
-      curators: currentCurators,
-      extraSacAssets: currentExtraSac,
-      rpcClient: currentRpcClient,
-      fetchFn: currentFetchFn,
-    } = latestRef.current;
-
-    const abortAwareFetch = controller
-      ? createAbortAwareFetch(currentFetchFn, controller.signal)
-      : currentFetchFn;
-
     buildPreview({
-      xdr,
-      networkPassphrase,
-      rpcUrl,
-      rpcClient: currentRpcClient,
-      fetchFn: abortAwareFetch,
-      manifest: currentManifest,
-      registryUrl,
-      curators: currentCurators,
-      quorum,
-      registryContractId,
-      skipSimulation,
-      skipWasmInspect,
-      extraSacAssets: currentExtraSac,
-      currentLedger,
-      distantExpiryLedgers,
-    })
-      .then((result) => {
-        if (cancelled || requestId !== requestIdRef.current) return;
-        setPreview(result);
-        setError(null);
-        setAgeSeconds(computeAgeSeconds(result.checkedAt));
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled || requestId !== requestIdRef.current) return;
-        setError(err instanceof Error ? err : new Error(String(err)));
-        setLoading(false);
-      });
-
+      ...request,
+      fetchFn: controller ? createAbortAwareFetch(request.fetchFn, controller.signal) : request.fetchFn,
+    }).then(
+      preview => {
+        if (!cancelled) setResult({ request, preview, error: null });
+      },
+      reason => {
+        const error = reason instanceof Error ? reason : new Error(String(reason));
+        if (!cancelled) setResult({ request, error, preview: null });
+      },
+    );
     return () => {
       cancelled = true;
       controller?.abort();
     };
-  }, [
-    enabled,
-    xdr,
-    networkPassphrase,
-    rpcUrl,
-    rpcClient,
-    registryUrl,
-    quorum,
-    registryContractId,
-    skipSimulation,
-    skipWasmInspect,
-    currentLedger,
-    distantExpiryLedgers,
-    curatorsKey,
-    manifestKey,
-    extraSacKey,
-    refreshTick,
-  ]);
+  }, [request]);
 
+  const current = result?.request === request ? result : null;
+  const preview = current?.preview ?? null;
+  const [, tick] = useState(0);
   useEffect(() => {
-    const checkedAt = preview?.checkedAt;
-    if (!checkedAt) {
-      setAgeSeconds(0);
-      return;
-    }
-
-    setAgeSeconds(computeAgeSeconds(checkedAt));
-    const timer = setInterval(() => {
-      setAgeSeconds(computeAgeSeconds(checkedAt));
-    }, 1000);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, [preview?.checkedAt]);
+    if (!preview) return;
+    const timer = setInterval(() => tick(t => t + 1), 1000);
+    return () => clearInterval(timer);
+  }, [preview]);
 
   return {
     preview,
-    loading,
-    error,
+    loading: Boolean(request && !current),
+    error: current?.error ?? null,
     refresh,
-    ageSeconds,
+    ageSeconds: computeAgeSeconds(preview?.checkedAt),
   };
 }

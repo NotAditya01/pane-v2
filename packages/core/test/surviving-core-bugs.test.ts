@@ -26,6 +26,7 @@ import {
   legacyAuthCredentialsFlag,
   parseSep48Entries,
   resolveSpecPath,
+  hexToBytes,
   sha256Utf8Hex,
   validateDescriptor,
 } from '../src/index.js';
@@ -427,7 +428,7 @@ suite('Surviving v1/v2 Core Bug Regressions', () => {
     it('populates trust on HASH_ID_PREIMAGE_SOROBAN_AUTH path', async () => {
       const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorizationWithAddress(
         new xdr.HashIdPreimageSorobanAuthorizationWithAddress({
-          networkId: new Uint8Array(32).fill(1),
+          networkId: hexToBytes(sha256Utf8Hex(Networks.TESTNET)),
           nonce: 7n,
           signatureExpirationLedger: 500,
           address: Address.fromString(USER).toScAddress(),

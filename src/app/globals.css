@@ -797,7 +797,8 @@ html.dark .sticky-preview-card, [data-theme='dark'] .sticky-preview-card {
 .check-pill-spec { margin-left: auto; font-family: var(--mono); font-size: var(--text-sm); color: inherit; white-space: nowrap; }
 .fingerprint-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
-.publish-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.publish-checklist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.publish-checklist .pane-terminal-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .publish-item { padding-top: 16px; border-top: 1px solid var(--border); }
 .publish-item:first-child { padding-top: 0; border-top: 0; }
 .publish-item-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }

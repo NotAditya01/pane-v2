@@ -894,7 +894,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
     // Standalone SEP-43 preimage handled offline without calling simulateTransaction
     const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorizationWithAddress(
       new xdr.HashIdPreimageSorobanAuthorizationWithAddress({
-        networkId: new xdr.Hash(new Uint8Array(32)),
+        networkId: new xdr.Hash(hexToBytes(sha256Utf8Hex(Networks.TESTNET))),
         address: Address.fromString(USER).toScAddress(),
         nonce: 1n,
         signatureExpirationLedger: 2_000_000,
