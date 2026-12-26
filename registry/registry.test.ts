@@ -39,6 +39,7 @@ describe('registry/descriptors', () => {
       'aquarius-amm-router.json',
       'blend-pool.json',
       'defindex-vault.json',
+      'pane-registry-v2.json',
       'pane-registry.json',
       'reflector-oracle.json',
       'soroswap-router.json',
@@ -141,8 +142,10 @@ describe('registry/deployments', () => {
 
   it('includes live Testnet pane-registry v2 deployment', () => {
     const v2 = TESTNET_DEPLOYMENTS.deployments.find((d) => d.id === 'pane-registry-v2');
-    expect(v2?.contractId).toBe('CDZFSKANLBYAMDDNGNUBXFEIQYXHOJBTQRIQF6LGLDAIHZV4KIEKJL2C');
-    expect(v2?.descriptor).toBe('pane-registry.json');
+    expect(v2?.contractId).toBe('CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS');
+    expect(v2?.wasmHash).toBe('c6390101d64a01dab1ffff10ee8fe621ee7387700e24c6c6b346d8ab9c4d03ef');
+    expect(v2?.descriptor).toBe('pane-registry-v2.json');
+    expect(getDescriptorById(v2!.descriptor!)?.wasm_hashes).toEqual([v2!.wasmHash]);
   });
 });
 

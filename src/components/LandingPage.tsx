@@ -44,13 +44,12 @@ import {
   shortWasmHash,
   stellarExpertContractUrl,
 } from '../lib/display';
+import { PANE_REGISTRY_WASM_HASH } from '../lib/testnet-registry';
 
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 const TRUSTLESS_ESCROW_WASM_HASH =
   '38c42f5476192aabe5ae14aa773231a6e08c013ce4683aa387f2dc9e69376474';
-const PANE_REGISTRY_WASM_HASH =
-  '3a9c0106f473d3e28e9d64a18ab73141fcc3862d673b75ee7067ef8696d7ff3d';
 
 type InteractiveMode = 'verified' | 'unlimited' | 'revoked' | 'raw';
 
@@ -84,9 +83,9 @@ const SCROLL_STATES: readonly ScrollStateItem[] = [
     id: 'verified',
     tone: 'good',
     pill: 'Verified call',
-    intent: 'Attest a contract label on the live Pane Testnet registry.',
-    body: 'The file SHA-256 matches the deployed Wasm hash and the curator attestation is active in the Testnet registry.',
-    meta: 'Status: Active on Testnet',
+    intent: 'Simulate a contract label attestation on the Pane Testnet registry.',
+    body: 'In this example, the descriptor covers the deployed Wasm and its digest matches a simulated curator attestation.',
+    meta: 'Simulated active attestation',
     linkLabel: 'Inspect verified sample',
     href: '/preview?demo=0',
     previewBanner: 'Verified contract label',
@@ -94,7 +93,7 @@ const SCROLL_STATES: readonly ScrollStateItem[] = [
     previewValue: 'Active attestation · 0 token spend',
     previewChecks: [
       `Wasm hash ${shortWasmHash(PANE_REGISTRY_WASM_HASH)} matched`,
-      'Active curator attestation on Pane Testnet registry',
+      'Simulated active curator attestation',
       '0 hidden nested sub-invocations',
     ],
   },
@@ -123,13 +122,13 @@ const SCROLL_STATES: readonly ScrollStateItem[] = [
     intent: 'Author withdrew this description. Showing raw call data only.',
     body: 'When a curator revokes a label or the file hash drifts, Pane blocks the copy and falls back to raw arguments.',
     meta: 'Fallback: Unlabeled action',
-    linkLabel: 'Simulate live revocation',
+    linkLabel: 'Simulate revocation',
     href: '/preview?demo=3',
     previewBanner: 'Label revoked by author',
     previewContract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
     previewValue: 'Unlabeled action · Raw args only',
     previewChecks: [
-      'On-chain registry returned revoked = true',
+      'Simulated registry returned revoked = true',
       'Human-readable label blocked (fail closed)',
       'Raw function name and ScVal arguments exposed',
     ],
@@ -159,17 +158,17 @@ const MODE_CONTENT: Record<
   verified: {
     tone: 'good',
     banner: 'Verified contract label',
-    intent: 'Attest contract descriptor on the Pane Testnet registry.',
+    intent: 'Simulate a descriptor attestation on the Pane Testnet registry.',
     contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
     value: 'Active attestation · 0 token spend',
     rawFn: `register(curator: GABC…7K2M, wasm_hash: ${shortWasmHash(PANE_REGISTRY_WASM_HASH)})`,
     authSummary: `Source account authorizes 1 call on ${shortContractId(PANE_TESTNET_REGISTRY_ID)} (register).`,
     previewHref: '/preview?demo=0',
     proof: {
-      attestation: 'Active on Testnet · Verified curator',
+      attestation: 'Simulated active curator attestation',
       wasmHash: PANE_REGISTRY_WASM_HASH,
       registry: PANE_TESTNET_REGISTRY_ID,
-      revocationPolicy: 'Descriptor UTF-8 SHA-256 matched on-chain; label active and unrevoked.',
+      revocationPolicy: 'The descriptor digest matches the simulated active attestation.',
     },
   },
   unlimited: {
@@ -197,15 +196,15 @@ const MODE_CONTENT: Record<
     contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
     value: 'Unlabeled action · Verify raw arguments',
     valueTone: 'bad',
-    rawFn: 'register(curator: GDEF…9P4Q, wasm_hash: 3a9c01…7ff3d)',
+    rawFn: `register(curator: GDEF…9P4Q, wasm_hash: ${shortWasmHash(PANE_REGISTRY_WASM_HASH)})`,
     authSummary:
-      'On-chain registry returned revoked=true. Pane blocks the label and falls back to raw args.',
+      'Simulated registry returned revoked=true. Pane blocks the label and falls back to raw args.',
     previewHref: '/preview?demo=3',
     proof: {
       attestation: 'REVOKED_DESCRIPTOR · Fail closed',
       wasmHash: PANE_REGISTRY_WASM_HASH,
       registry: PANE_TESTNET_REGISTRY_ID,
-      revocationPolicy: 'Curator called revoke() on-chain; Pane strips prose and renders raw call.',
+      revocationPolicy: 'The example simulates a curator revocation. Pane renders the raw call.',
     },
   },
   raw: {

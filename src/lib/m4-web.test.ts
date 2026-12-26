@@ -358,9 +358,10 @@ describe('B-068, B-077, B-010, and 8-descriptor catalog summaries', () => {
     expect(negHuge.exactFormatted.startsWith('-$')).toBe(true);
   });
 
-  it('provides plain-English summaries for all 8 Day-1 registry descriptors', () => {
+  it('provides plain-English summaries for bundled registry descriptors', () => {
     for (const file of [
       'pane-registry.json',
+      'pane-registry-v2.json',
       'trustless-work-escrow.json',
       'aquarius-amm-front.json',
       'aquarius-amm-router.json',

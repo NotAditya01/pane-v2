@@ -10,9 +10,10 @@
       "name": "Pane Attestation Registry v2 (Live Testnet)",
       "category": "registry",
       "kind": "contract",
-      "contractId": "CDZFSKANLBYAMDDNGNUBXFEIQYXHOJBTQRIQF6LGLDAIHZV4KIEKJL2C",
-      "descriptor": "pane-registry.json",
-      "notes": "Live Testnet v2 pane-registry deployment with curator key rotation and TTL management."
+      "contractId": "CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS",
+      "wasmHash": "c6390101d64a01dab1ffff10ee8fe621ee7387700e24c6c6b346d8ab9c4d03ef",
+      "descriptor": "pane-registry-v2.json",
+      "notes": "Fresh Testnet instance at ledger 6448443. No attestations or rotations migrated from CDZFSKANLBYAMDDNGNUBXFEIQYXHOJBTQRIQF6LGLDAIHZV4KIEKJL2C."
     },
     {
       "id": "pane-registry-v1",

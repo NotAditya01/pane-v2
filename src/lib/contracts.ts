@@ -1,9 +1,9 @@
 import { contract, rpc, StrKey, Networks, xdr, Address } from '@stellar/stellar-sdk';
 import { createHash } from 'node:crypto';
 import { createSorobanAttestationProvider, parseSep48Entries } from './pane-core';
+import { DEFAULT_TESTNET_PANE_REGISTRY_ID } from './testnet-registry';
 
-export const DEFAULT_TESTNET_PANE_REGISTRY_ID =
-  'CATC3HMRCK7ZBC5QI37DYSLG4EPXKQKKATE2KJUUSZ5KBOCJNSAIEV3H';
+export { DEFAULT_TESTNET_PANE_REGISTRY_ID };
 export const DEFAULT_TESTNET_TRUSTED_CURATOR =
   'GAMVHCVOOI52NWRB5XZVEP25IDVZ6WZEAD4LEGUOS4C5B4EBVSCXJE74';
 export const DEFAULT_REFLECTOR_ORACLE_TESTNET =

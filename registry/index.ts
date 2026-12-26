@@ -8,6 +8,7 @@ import aquariusAmmRouterJson from './descriptors/aquarius-amm-router.json';
 import blendPoolJson from './descriptors/blend-pool.json';
 import defindexVaultJson from './descriptors/defindex-vault.json';
 import paneRegistryJson from './descriptors/pane-registry.json';
+import paneRegistryV2Json from './descriptors/pane-registry-v2.json';
 import reflectorOracleJson from './descriptors/reflector-oracle.json';
 import soroswapRouterJson from './descriptors/soroswap-router.json';
 import trustlessWorkEscrowJson from './descriptors/trustless-work-escrow.json';
@@ -56,6 +57,7 @@ export type DescriptorId =
   | 'blend-pool'
   | 'defindex-vault'
   | 'pane-registry'
+  | 'pane-registry-v2'
   | 'reflector-oracle'
   | 'soroswap-router'
   | 'trustless-work-escrow';
@@ -72,6 +74,7 @@ export const DESCRIPTORS: Readonly<Record<DescriptorId, DescriptorDocument>> = {
   'blend-pool': blendPoolJson as unknown as DescriptorDocument,
   'defindex-vault': defindexVaultJson as unknown as DescriptorDocument,
   'pane-registry': paneRegistryJson as unknown as DescriptorDocument,
+  'pane-registry-v2': paneRegistryV2Json as unknown as DescriptorDocument,
   'reflector-oracle': reflectorOracleJson as unknown as DescriptorDocument,
   'soroswap-router': soroswapRouterJson as unknown as DescriptorDocument,
   'trustless-work-escrow': trustlessWorkEscrowJson as unknown as DescriptorDocument,

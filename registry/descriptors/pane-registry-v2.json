@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "wasm_hashes": [
+    "c6390101d64a01dab1ffff10ee8fe621ee7387700e24c6c6b346d8ab9c4d03ef"
+  ],
+  "functions": {
+    "register": {
+      "intent": "Attest contract descriptor",
+      "auth": ["curator"],
+      "fields": [
+        { "path": ["curator"], "label": "Curator" },
+        { "path": ["wasm_hash"], "label": "Target Wasm hash" },
+        { "path": ["descriptor_sha256"], "label": "Descriptor SHA-256" },
+        { "path": ["uri"], "label": "Descriptor URI" }
+      ]
+    },
+    "revoke": {
+      "intent": "Revoke descriptor attestation",
+      "auth": ["curator"],
+      "fields": [
+        { "path": ["curator"], "label": "Curator" },
+        { "path": ["wasm_hash"], "label": "Target Wasm hash" }
+      ]
+    }
+  },
+  "x_pane_meta": {
+    "name": "Pane Attestation Registry v2",
+    "wasm_hash_status": "verified_testnet_live_lookup",
+    "notes": "Testnet code verified against the release build. Display labels cover register and revoke only. Curator attestation is separate."
+  }
+}

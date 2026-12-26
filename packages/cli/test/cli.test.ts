@@ -19,6 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const DIST_CLI_PATH = path.resolve(REPO_ROOT, 'packages/cli/dist/cli.js');
 const PANE_REGISTRY_DESCRIPTOR = 'registry/descriptors/pane-registry.json';
+const DESCRIPTOR_COUNT = 9;
 
 const VALID_CONTRACT_ID = StrKey.encodeContract(Buffer.alloc(32, 0x11));
 const VALID_REGISTRY_ID = StrKey.encodeContract(Buffer.alloc(32, 0x22));
@@ -119,7 +120,7 @@ describe('pane-check CLI', () => {
       });
       expect(res.exitCode).toBe(0);
       const report = JSON.parse(res.stdout) as HashReport;
-      expect(report.count).toBe(8);
+      expect(report.count).toBe(DESCRIPTOR_COUNT);
       for (const file of report.files) {
         expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
       }
@@ -154,8 +155,8 @@ describe('pane-check CLI', () => {
       expect(report.command).toBe('validate');
       expect(report.ok).toBe(true);
       expect(report.strict).toBe(true);
-      expect(report.summary.total).toBe(8);
-      expect(report.summary.passed).toBe(8);
+      expect(report.summary.total).toBe(DESCRIPTOR_COUNT);
+      expect(report.summary.passed).toBe(DESCRIPTOR_COUNT);
       expect(report.summary.failed).toBe(0);
       expect(report.summary.warnings).toBe(0);
 
@@ -164,7 +165,7 @@ describe('pane-check CLI', () => {
       });
       expect(dirRes.exitCode).toBe(0);
       const dirReport = JSON.parse(dirRes.stdout) as ValidateReport;
-      expect(dirReport.summary.total).toBe(8);
+      expect(dirReport.summary.total).toBe(DESCRIPTOR_COUNT);
     });
 
     it('exits 1 on invalid JSON syntax and emits clean --json report', async () => {
@@ -625,7 +626,7 @@ describe('pane-check CLI', () => {
       );
       const report = JSON.parse(stdout) as ValidateReport;
       expect(report.ok).toBe(true);
-      expect(report.summary.total).toBe(8);
+      expect(report.summary.total).toBe(DESCRIPTOR_COUNT);
     });
 
     it('returns exit code 2 for missing file and missing --contract', () => {

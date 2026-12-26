@@ -1,11 +1,9 @@
 import { StrKey } from '@stellar/stellar-sdk';
-
-const DEFAULT_PANE_TESTNET_REGISTRY_ID =
-  'CATC3HMRCK7ZBC5QI37DYSLG4EPXKQKKATE2KJUUSZ5KBOCJNSAIEV3H';
+import { DEFAULT_TESTNET_PANE_REGISTRY_ID } from './testnet-registry';
 
 export function resolvePaneTestnetRegistryId(envId?: string): string | undefined {
   const trimmed = envId?.trim();
-  if (!trimmed) return DEFAULT_PANE_TESTNET_REGISTRY_ID;
+  if (!trimmed) return DEFAULT_TESTNET_PANE_REGISTRY_ID;
   return StrKey.isValidContract(trimmed) ? trimmed : undefined;
 }
 
@@ -121,6 +119,8 @@ export function formatPlainProvenanceStatus(status: string): ProvenanceBadgeMeta
 }
 
 const CONTRACT_SUMMARIES: Record<string, string> = {
+  'pane-registry-v2.json':
+    'Publishes and revokes descriptor attestations and supports curator key rotation on Testnet.',
   'pane-registry.json':
     'Publishes and revokes plain-English transaction labels for Stellar smart contracts.',
   'trustless-work-escrow.json':
