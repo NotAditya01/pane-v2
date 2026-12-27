@@ -95,37 +95,25 @@ function formatDeltaText(sc: BalanceDelta): string {
   return `${sign}${sc.delta.toString(10)} ${sc.asset}`;
 }
 
-function extractRawInvocation(preview: PanePreview): {
-  contractId?: string;
-  functionName?: string;
-  rawArgs: DecodedRawArg[];
-} {
-  const firstOp = preview.raw.operations[0];
-  if (firstOp) {
-    return {
-      contractId: firstOp.contractId,
-      functionName: firstOp.functionName,
-      rawArgs: firstOp.args,
-    };
-  }
-  const preimageInv = preview.raw.preimageAuth?.invocation;
-  if (preimageInv) {
-    return {
-      contractId: preimageInv.contractId,
-      functionName: preimageInv.functionName,
-      rawArgs: preimageInv.args,
-    };
-  }
-  return {
-    contractId: preview.intent.contractId,
-    functionName: preview.intent.functionName,
-    rawArgs: [],
-  };
+function renderCredentials(entries: PanePreview['raw']['operations'][number]['authEntries']) {
+  return entries.map((entry, index) => (
+    <div key={index}>
+      Original credentials · {entry.credentialsKind} · {entry.authorizer ?? 'unknown authorizer'}
+      {entry.signatureExpirationLedger !== undefined && ` · expires #${entry.signatureExpirationLedger}`}
+      {renderInvocationArgs(entry.rootInvocation)}
+    </div>
+  ));
+}
+
+function renderInvocationArgs(node: PanePreview['raw']['operations'][number]['authEntries'][number]['rootInvocation']): ReactElement {
+  return <div style={{ paddingLeft: 8, overflowWrap: 'anywhere' }}>
+    {node.contractId} · {node.functionName ?? node.functionType}
+    {node.args.map(arg => <div key={arg.index}>arg[{arg.index}] ({arg.scValType}) {arg.rawValue}</div>)}
+    {node.subInvocations.map((child, i) => <div key={i}>{renderInvocationArgs(child)}</div>)}
+  </div>;
 }
 
 function extractAttestedWasmHash(preview: PanePreview): string | undefined {
-  const docHash = preview.verification?.validation.document?.wasm_hashes?.[0];
-  if (docHash) return docHash;
   for (const w of preview.warnings) {
     const expected = w.details?.expectedWasmHash;
     if (typeof expected === 'string' && expected.length > 0) {
@@ -243,6 +231,13 @@ function renderAuthNode(node: SimulatedAuthNode, idx: number): ReactElement {
             Privileged
           </span>
         )}
+        {node.depth === 0 && <span>
+          {node.authorizer ?? 'Unknown authorizer'}
+          {node.signatureExpirationLedger !== undefined && ` · expires #${node.signatureExpirationLedger}`}
+        </span>}
+        {node.args.map(arg => <span key={arg.index} style={{ overflowWrap: 'anywhere' }}>
+          arg[{arg.index}] ({arg.scValType}) {arg.rawValue}
+        </span>)}
         {!node.isDeclared && (
           <span
             style={{
@@ -306,7 +301,23 @@ function renderAuthTree(authTree: SimulatedAuthNode[]): ReactElement {
 }
 
 function renderRawInvocationBlock(preview: PanePreview): ReactElement {
-  const { contractId, functionName, rawArgs } = extractRawInvocation(preview);
+  const { operations, skippedOperations, preimageAuth } = preview.raw;
+  return <>
+    {operations.map(op => <div key={op.operationIndex} style={{ overflowWrap: 'anywhere' }}>
+      Operation #{op.operationIndex} · Source {op.effectiveSource}
+      {renderInvocation(preview, op.contractId, op.functionName, op.args)}
+      {renderCredentials(op.authEntries)}
+    </div>)}
+    {skippedOperations?.map(op => <div key={op.operationIndex}>
+      Unsupported operation #{op.operationIndex} · {op.kind} · {op.reason}
+      {renderCredentials(op.authEntries ?? [])}
+    </div>)}
+    {!operations.length && preimageAuth && renderInvocationArgs(preimageAuth.invocation)}
+    {!operations.length && !preimageAuth && renderInvocation(preview, preview.intent.contractId, preview.intent.functionName, [])}
+  </>;
+}
+
+function renderInvocation(preview: PanePreview, contractId: string | undefined, functionName: string | undefined, rawArgs: DecodedRawArg[]): ReactElement {
   return (
     <div
       className="pane-card__raw-block"
@@ -645,7 +656,9 @@ export function PaneCard({
               fontWeight: 600,
             }}
           >
-            No trusted attestation — showing raw simulation results only.
+            Verification incomplete. Showing raw evidence.
+            {preview.simulation && <div>{preview.simulation.ok ? 'Simulation completed' : 'Simulation failed'} {preview.simulation.error}</div>}
+            {quorum && <div>Registry quorum · {quorum.status} ({quorum.verifiedCount}/{quorum.threshold})</div>}
           </div>
 
           {renderBalanceDeltas(preview.stateChanges)}
@@ -670,9 +683,9 @@ export function PaneCard({
             }}
           >
             <div style={{ fontWeight: 700, marginBottom: 4 }}>
-              Executable or attestation drift detected — descriptor withheld.
+              {preview.warnings.find(w => w.code.startsWith('STALE'))?.message ?? 'Stale evidence. Descriptor withheld.'}
             </div>
-            <div
+            {attestedHash && liveHash && attestedHash !== liveHash && <div
               className="pane-card__drift"
               style={{ fontFamily: FONT_MONO, fontSize: 12, wordBreak: 'break-all' }}
             >
@@ -684,7 +697,7 @@ export function PaneCard({
               <span title={liveHash ?? 'live'}>
                 {liveHash ? truncateMiddle(liveHash, 8, 6) : 'live'}
               </span>
-            </div>
+            </div>}
             {beacon && (
               <div style={{ marginTop: 4, fontSize: 12 }}>
                 CAP-85 Fleet Beacon owner:{' '}

@@ -105,6 +105,20 @@ function extractConfirmButtonTag(html: string): string {
 }
 
 describe('<PaneCard> across all 5 states', () => {
+  it('shows later operations and original and returned authorization arguments', () => {
+    const preview = makePreview('unverified');
+    const op = preview.raw.operations[0]!;
+    preview.raw.operations.push({ ...op, operationIndex: 1, effectiveSource: 'second-source', functionName: 'later' });
+    preview.authTree[0]!.authorizer = 'root-signer';
+    preview.authTree[0]!.subInvocations[0]!.args = [{ ...op.args[0]!, rawValue: 'nested-value' }];
+    op.authEntries.push({ credentialsKind: 'UNKNOWN', isLegacyCredentials: false, omittable: false,
+      authorizer: 'original-source', rootInvocation: preview.authTree[0]! });
+    const html = renderToStaticMarkup(<PaneCard preview={preview} />);
+    for (const value of ['second-source', 'later', 'root-signer', 'nested-value', 'original-source']) {
+      expect(html).toContain(value);
+    }
+  });
+
   it('renders verified state with intent fields, M-of-N quorum badge, deltas, ledger, and raw details', () => {
     const preview = makePreview('verified', {
       quorumReport: {
@@ -130,12 +144,12 @@ describe('<PaneCard> across all 5 states', () => {
     expect(html).toContain('Raw transaction details');
   });
 
-  it('renders unverified state with No trusted attestation banner, deltas, and authTree summary', () => {
+  it('renders unverified state with Verification incomplete banner, deltas, and authTree summary', () => {
     const preview = makePreview('unverified');
 
     const html = renderToStaticMarkup(<PaneCard preview={preview} />);
     expect(html).toContain('data-pane-status="unverified"');
-    expect(html).toContain('No trusted attestation');
+    expect(html).toContain('Verification incomplete');
     expect(html).toContain('-100 USDC');
     expect(html).toContain('Authorization Tree');
     expect(html).toContain('transfer');
@@ -143,6 +157,8 @@ describe('<PaneCard> across all 5 states', () => {
 
   it('renders stale state with attested -> live drift indicator, CAP-85 beacon badge, and raw simulation diff', () => {
     const preview = makePreview('stale', {
+      warnings: [{ code: 'STALE_ATTESTATION', severity: 'HIGH', message: 'Hash changed',
+        details: { expectedWasmHash: ATTESTED_HASH } }],
       beacon: {
         executableOwner: MOCK_CONTRACT,
         tag: 'v2-stable',
@@ -283,7 +299,7 @@ describe('<PanePreviewModal>', () => {
       />,
     );
     expect(extractConfirmButtonTag(html)).not.toContain('disabled');
-    expect(html).toContain('Simulated at ledger #900123 • 12s ago');
+    expect(html).toContain('Checked • 12s ago');
     expect(html).not.toContain('pane-modal__resimulate-prompt');
   });
 
@@ -333,7 +349,7 @@ describe('<PanePreviewModal>', () => {
     );
     expect(html).toContain('pane-modal__resimulate-prompt');
     expect(html).toContain('Re-simulate');
-    expect(html).toContain('Simulated at ledger #900123 • 30s ago');
+    expect(html).toContain('Checked • 30s ago');
   });
 
   it('prompts Re-simulate when RESTORE_PREAMBLE warning is present even if fresh', () => {

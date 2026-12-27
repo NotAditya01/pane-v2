@@ -65,7 +65,7 @@ The wire format tags big integers as `{ "__paneBigInt": "123" }` and encodes SDK
 | `intent_mismatch` | Inspect the conflicting descriptor, arguments or simulated effects before proceeding. |
 | `revoked` | A curator vetoed the descriptor. Discard the label. |
 
-Outside `verified`, `buildPreview` uses raw fallback. **The default signer and modal block only `intent_mismatch` and `revoked`.** Include `unverified` and `stale` in `blockOn` as well for a verified-only policy. The app and preview library do not submit transactions. The optional guarded signer calls the signing function you supply when policy permits.
+Outside `verified`, `buildPreview` uses raw fallback. The signer and modal require a verified, described preview younger than 30 seconds. Errors, expiry and restoration requirements block confirmation. `blockOn` can only restrict approval further. The signer requires literal `true` from `onPreview`. Missing or void consent cancels. The React hook hides old results while disabled, refreshing or after failure. The app and preview library do not submit transactions. The optional guarded signer calls the signing function you supply when policy permits.
 
 For custom Wasm, the server uses `descriptorJson` or looks up a bundled candidate by effective Wasm hash. Verification depends on the selected network, RPC, registry and trusted curators. Recognized Stellar Asset Contracts use built-in descriptions. A matching descriptor digest alone cannot establish transaction intent.
 

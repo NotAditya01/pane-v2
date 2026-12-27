@@ -72,8 +72,8 @@ export function PanePreviewModal({
     !isPreviewApprovable(preview, blockOn);
 
   const freshnessText = !Number.isFinite(age) ? 'Freshness unknown' : preview
-    ? preview.latestLedger !== undefined
-      ? `Simulated at ledger #${preview.latestLedger} • ${age}s ago`
+    ? preview.simulation?.ok && !preview.simulation.offlinePreimage && preview.simulation.latestLedger > 0
+      ? `Simulated at ledger #${preview.simulation.latestLedger} • ${age}s ago`
       : `Checked • ${age}s ago`
     : loading
       ? 'Simulating transaction...'

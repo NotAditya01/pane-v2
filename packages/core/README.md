@@ -49,11 +49,11 @@ Manifest statuses include `mismatch`. Transaction statuses, in precedence order,
 
 ## Guard a callback
 
-`createGuardedSigner` builds a fresh preview on each call. By default, `DEFAULT_BLOCK_ON` contains only `intent_mismatch` and `revoked`. Supplying `blockOn` **replaces** the list. This example requires verification and an explicit review decision. The caller supplies both callbacks.
+`createGuardedSigner` builds a fresh preview on each call. Only verified, described previews younger than 30 seconds can proceed. Restoration, errors and expired credentials block approval. `blockOn` can only restrict this policy further. The caller supplies both callbacks.
 
 ```ts
 import {
-  createGuardedSigner, DEFAULT_BLOCK_ON,
+  createGuardedSigner,
   type GuardedSignerOptions, type PanePreview, type SignTransactionFn,
 } from "@pane/core"
 
@@ -64,13 +64,12 @@ export function reviewedSigner<T, R>(
 ) {
   return createGuardedSigner(sign, {
     ...options,
-    blockOn: [...DEFAULT_BLOCK_ON, "unverified", "stale"],
     onPreview: confirm,
   })
 }
 ```
 
-Blocked statuses throw `PaneBlockedError` (code `PANE_BLOCKED`) **before** `onPreview` runs. Returning `false` from `onPreview` cancels with the same error and `reason === "cancelled"`. Returning nothing permits the callback. On approval the wrapper forwards the original XDR and any supplied options to `sign`. Keep the wallet network aligned with the preview network.
+Blocked statuses throw `PaneBlockedError` (code `PANE_BLOCKED`) **before** `onPreview` runs. Returning `false` from `onPreview` cancels with the same error and `reason === "cancelled"`. Only literal `true` gives consent. Missing or void consent cancels. The React hook hides previous previews on disable, refresh or failure. On approval the wrapper forwards the original XDR and any supplied options to `sign`. Keep the wallet network aligned with the preview network.
 
 ## Lower-level exports
 

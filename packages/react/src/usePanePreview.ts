@@ -66,8 +66,10 @@ export function usePanePreview(options: UsePanePreviewOptions): UsePanePreviewRe
   // Snapshot value options (including inline arrays) separately from services.
   // Key the result during render, so a previous success is never exposed while
   // waiting for effect cleanup, even across A -> B -> A or disable -> enable.
-  const key = JSON.stringify(inputs);
-  const request = useMemo(() => enabled && xdr ? {
+  const invalidQuorum = inputs.quorum !== undefined &&
+    (!Number.isSafeInteger(inputs.quorum) || inputs.quorum < 1);
+  const key = invalidQuorum ? '' : JSON.stringify(inputs);
+  const request = useMemo(() => enabled && xdr && key ? {
     ...JSON.parse(key) as typeof inputs, xdr, rpcClient, fetchFn,
   } : null, [enabled, xdr, key, rpcClient, fetchFn, refreshTick]);
   const [result, setResult] = useState<{
@@ -111,7 +113,9 @@ export function usePanePreview(options: UsePanePreviewOptions): UsePanePreviewRe
   return {
     preview,
     loading: Boolean(request && !current),
-    error: current?.error ?? null,
+    error: enabled && xdr && invalidQuorum
+      ? new RangeError('Quorum must be a positive safe integer.')
+      : current?.error ?? null,
     refresh,
     ageSeconds: computeAgeSeconds(preview?.checkedAt),
   };
