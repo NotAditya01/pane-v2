@@ -132,7 +132,7 @@ export function buildStarterDescriptor(params: {
   network: NetworkName;
   upgradeability: UpgradeabilityKind;
 }): DescriptorDocument {
-  const functions: Record<string, FunctionDescriptor> = {};
+  const functions: Record<string, FunctionDescriptor> = Object.create(null);
 
   for (const fnSpec of params.spec.functions) {
     if (!FN_NAME_RE.test(fnSpec.name)) {

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readDescriptor } from '../utils/paths.js';
 import {
   verifyManifest as defaultVerifyManifest,
   type VerifyManifestResult,
@@ -79,15 +79,18 @@ export async function runVerifyCommand(
   const { network, networkPassphrase } = resolveNetworkPassphrase(options.network);
   const rpcUrl = options.rpcUrl ? assertValidRpcUrl(options.rpcUrl) : undefined;
 
-  const curators = (options.curators ?? []).map((c) => assertValidCuratorKey(c));
+  if (options.functionName !== undefined && !options.functionName.trim()) {
+    throw new CliUsageError('A nonblank function name is required.', 'MISSING_FLAG_VALUE');
+  }
+  const curators = [...new Set((options.curators ?? []).map(assertValidCuratorKey))];
   if (options.quorum !== undefined) {
-    if (!Number.isInteger(options.quorum) || options.quorum < 1) {
+    if (!Number.isSafeInteger(options.quorum) || options.quorum < 1) {
       throw new CliUsageError(
         `Invalid --quorum "${String(options.quorum)}". Expected a positive integer (>= 1).`,
         'INVALID_QUORUM',
       );
     }
-    if (curators.length > 0 && options.quorum > curators.length) {
+    if (options.quorum > curators.length) {
       throw new CliUsageError(
         `Invalid --quorum (${options.quorum}): exceeds number of configured curators (${curators.length}).`,
         'INVALID_QUORUM',
@@ -95,7 +98,9 @@ export async function runVerifyCommand(
     }
   }
 
-  const envRegistry = io.env?.PANE_REGISTRY_CONTRACT_ID ?? process.env.PANE_REGISTRY_CONTRACT_ID;
+  const env = io.env ?? process.env;
+  const suffix = network === 'public' ? 'MAINNET' : network.toUpperCase();
+  const envRegistry = env[`PANE_REGISTRY_${suffix}_CONTRACT_ID`] ?? env.PANE_REGISTRY_CONTRACT_ID;
   const rawRegistry = options.registryContractId ?? (curators.length > 0 ? envRegistry : undefined);
   const registryContractId = rawRegistry
     ? assertValidContractId(rawRegistry, '--registry')
@@ -117,7 +122,7 @@ export async function runVerifyCommand(
     );
   }
   const targetFile = resolvedFiles[0]!;
-  const rawJson = await readFile(targetFile.absolutePath, 'utf8');
+  const rawJson = await readDescriptor(targetFile.absolutePath);
 
   const verifyFn = deps.verifyManifest ?? defaultVerifyManifest;
   let result: VerifyManifestResult;

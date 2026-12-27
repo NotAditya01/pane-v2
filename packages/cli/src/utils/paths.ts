@@ -1,6 +1,11 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { CliUsageError } from '../types.js';
+
+// Keep a leading BOM in the hashed text and reject lossy replacement decoding.
+export async function readDescriptor(file: string): Promise<string> {
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(file));
+}
 
 export interface ResolvedFile {
   absolutePath: string;
@@ -58,15 +63,16 @@ export function globToRegExp(pattern: string): RegExp {
 async function collectFilesRecursive(
   dirAbs: string,
   filterJsonOnly: boolean,
+  depth = Infinity,
 ): Promise<string[]> {
   const entries = await readdir(dirAbs, { withFileTypes: true });
   const results: string[] = [];
 
   for (const entry of entries) {
     const full = path.join(dirAbs, entry.name);
-    if (entry.isDirectory()) {
-      const nested = await collectFilesRecursive(full, filterJsonOnly);
-      results.push(...nested);
+    if (entry.isDirectory() && depth > 0) {
+      const nested = await collectFilesRecursive(full, filterJsonOnly, depth - 1);
+      for (const file of nested) results.push(file);
     } else if (entry.isFile()) {
       if (!filterJsonOnly || entry.name.toLowerCase().endsWith('.json')) {
         results.push(full);
@@ -89,34 +95,13 @@ function formatDisplayPath(absPath: string, cwd: string, preferRelative: boolean
 }
 
 function splitGlobBase(rawPattern: string, cwd: string): { baseAbs: string; relativePattern: string } {
-  const normalized = toPosixPath(rawPattern);
-  const isAbs = path.isAbsolute(rawPattern);
-
-  // Separate drive letter / leading root if absolute
-  const segments = normalized.split('/');
-  const staticSegments: string[] = [];
-  let firstGlobIdx = segments.length;
-
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    if (GLOB_META_RE.test(seg)) {
-      firstGlobIdx = i;
-      break;
-    }
-    staticSegments.push(seg);
-  }
-
-  const staticPrefix = staticSegments.join('/');
-  const relativePattern = segments.slice(firstGlobIdx).join('/');
-
-  let baseAbs: string;
-  if (isAbs) {
-    baseAbs = staticPrefix === '' ? path.parse(rawPattern).root : path.resolve(staticPrefix);
-  } else {
-    baseAbs = staticPrefix === '' ? path.resolve(cwd) : path.resolve(cwd, staticPrefix);
-  }
-
-  return { baseAbs, relativePattern };
+  const root = path.parse(rawPattern).root;
+  const segments = toPosixPath(rawPattern.slice(root.length)).split('/');
+  const firstGlob = segments.findIndex(segment => GLOB_META_RE.test(segment));
+  return {
+    baseAbs: path.resolve(cwd, root, ...segments.slice(0, firstGlob)),
+    relativePattern: segments.slice(firstGlob).join('/'),
+  };
 }
 
 /**
@@ -172,7 +157,8 @@ export async function resolveInputPaths(
       }
 
       const matcher = globToRegExp(relativePattern);
-      const candidates = await collectFilesRecursive(baseAbs, false);
+      const depth = relativePattern.includes('**') ? Infinity : relativePattern.split('/').length - 1;
+      const candidates = await collectFilesRecursive(baseAbs, false, depth);
       const matched = candidates.filter((fileAbs) => {
         const relToBase = toPosixPath(path.relative(baseAbs, fileAbs));
         return matcher.test(relToBase);

@@ -200,12 +200,6 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       if (VALUE_FLAGS.has(flag)) {
         let value: string;
         if (inlineValue !== undefined) {
-          if (inlineValue.length === 0) {
-            throw new CliUsageError(
-              `Flag "${flag}" requires a non-empty value.`,
-              'MISSING_FLAG_VALUE',
-            );
-          }
           value = inlineValue;
         } else {
           const next = argv[i + 1];
@@ -217,6 +211,9 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
           }
           value = next;
           i += 1;
+        }
+        if (!value.trim()) {
+          throw new CliUsageError(`Flag "${flag}" requires a non-empty value.`, 'MISSING_FLAG_VALUE');
         }
 
         seenFlags.push(flag);
@@ -277,8 +274,10 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
   }
 
-  // Validate command-specific allowed flags unless --help / --version was requested
-  if (parsed.command && !parsed.help && !parsed.version) {
+  if (parsed.command && parsed.version) {
+    throw new CliUsageError('--version cannot be combined with a command.', 'UNSUPPORTED_FLAG');
+  }
+  if (parsed.command && !parsed.help) {
     const allowed = ALLOWED_FLAGS_BY_COMMAND[parsed.command];
     for (const flag of seenFlags) {
       if (!allowed.has(flag)) {

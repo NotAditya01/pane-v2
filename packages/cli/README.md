@@ -15,7 +15,7 @@ node packages/cli/dist/cli.js validate "registry/descriptors/*.json" --strict --
 node packages/cli/dist/cli.js hash registry/descriptors/pane-registry.json
 ```
 
-The bundled `pane-registry.json` prints digest `59f54a9267fb400d72faee84002e6f20cde31f3ccc9f36ce706725cb50a3c0e5` at this revision. Changing whitespace or line endings changes the digest.
+The bundled `pane-registry.json` prints digest `59f54a9267fb400d72faee84002e6f20cde31f3ccc9f36ce706725cb50a3c0e5` at this revision. Malformed UTF-8 is rejected. A leading BOM is included in the digest. Changing whitespace or line endings changes the digest.
 
 Use `--help` (`-h`) after a command for its options, or `--version` (`-v`) on its own. All four commands accept `--json`. Only `validate` and `verify` support `--strict`.
 
@@ -51,7 +51,7 @@ node packages/cli/dist/cli.js verify ./candidate.json --contract "$CONTRACT_ID" 
 | `verify` option | Effect |
 | --- | --- |
 | `--curator <G...>` | Repeat for each trusted Ed25519 public key. |
-| `--registry <C...>` or `--registry-contract <C...>` | Registry contract. With curators configured, the CLI falls back to `PANE_REGISTRY_CONTRACT_ID` if this flag is absent. |
+| `--registry <C...>` or `--registry-contract <C...>` | Registry contract. With curators configured, the CLI checks `PANE_REGISTRY_<NETWORK>_CONTRACT_ID` first (`MAINNET` for `public`), then `PANE_REGISTRY_CONTRACT_ID`. An injected environment replaces the process environment. |
 | `--quorum <n>` | Positive threshold up to the distinct configured curator count. Defaults to all distinct configured curators. A revocation can veto quorum. |
 | `--expected-hash <hex>` | Require a 64-hex SHA-256 of the descriptor text. This is separate from the Wasm hash. |
 | `--function <name>` | Require a valid descriptor entry for the named function. |
@@ -70,7 +70,7 @@ node packages/cli/dist/cli.js verify ./candidate.json --contract "$CONTRACT_ID" 
 
 With `--json`, command errors go to stdout as `{ command, ok: false, error: { code, message } }`. Without it, these errors go to stderr. For a completed validation or verification, use `ok` and the exit code to account for strict mode.
 
-The [repository workflow](../../.github/workflows/pane-check.yml) builds core and the CLI before running the [composite action](../../.github/actions/pane-check/action.yml). It runs `validate` with `descriptors`, `strict` and `report-path` inputs, uploads the `pane-check-report` artifact, writes a step summary and propagates the exit code. Build first to use the local binary. If it is absent the action falls back to `npx --yes pane-check`.
+The [repository workflow](../../.github/workflows/pane-check.yml) builds core and the CLI before running the [composite action](../../.github/actions/pane-check/action.yml). It runs `validate` with `descriptors`, `strict` and `report-path` inputs, uploads the `pane-check-report` artifact, writes a step summary and propagates the exit code. Build first to use the local binary. A missing binary stops validation with exit code 2. Supply one path or glob per line, including any spaces in filenames. The action passes each target after `--`.
 
 For a Node ESM integration, `runCli` takes arguments without the executable and script names. It returns output and an exit code without exiting your process.
 

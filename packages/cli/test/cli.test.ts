@@ -59,6 +59,26 @@ describe('pane-check CLI', () => {
     await rm(tmpDir, { recursive: true, force: true });
   });
 
+  it('rejects contradictory flags and impossible thresholds before I/O', async () => {
+    const args = ['verify', '--contract', VALID_CONTRACT_ID, '--network', 'testnet', 'absent.json'];
+    for (const flags of [['--function', ' '], ['--function= '], ['--version'], ['--quorum', '1'],
+      ['--curator', VALID_CURATOR_1, '--curator', VALID_CURATOR_1, '--quorum', '2']]) {
+      const result = await runCli([...args, ...flags], { cwd: tmpDir });
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).not.toContain('File or directory not found');
+    }
+  });
+
+  it('rejects malformed UTF-8 and hashes a BOM as original bytes', async () => {
+    const file = path.join(tmpDir, 'a b.json');
+    await writeFile(file, Buffer.from([0xff]));
+    for (const command of ['hash', 'validate']) {
+      expect((await runCli([command, '--', file])).exitCode).toBe(2);
+    }
+    await writeFile(file, '\uFEFF{}');
+    expect((await runCli(['hash', '--', file])).stdout).toContain(sha256Utf8Hex('\uFEFF{}'));
+  });
+
   describe('general arg parsing & help', () => {
     it('prints help and exits 0 for --help and command --help', async () => {
       const globalHelp = await runCli(['--help'], { cwd: REPO_ROOT });

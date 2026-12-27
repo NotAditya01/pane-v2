@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readDescriptor } from '../utils/paths.js';
 import { sha256Utf8Hex, utf8ToBytes } from '@pane/core';
 import type { CliIo, ExitCode } from '../types.js';
 import { resolveInputPaths } from '../utils/paths.js';
@@ -37,7 +37,7 @@ export async function runHashCommand(
 
   const files: HashFileResult[] = [];
   for (const file of resolvedFiles) {
-    const raw = await readFile(file.absolutePath, 'utf8');
+    const raw = await readDescriptor(file.absolutePath);
     const sha256 = computeManifestHash(raw);
     const bytes = utf8ToBytes(raw).byteLength;
     files.push({

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readDescriptor } from '../utils/paths.js';
 import {
   validateDescriptor,
   type DescriptorDocument,
@@ -112,7 +112,7 @@ export async function runValidateCommand(
   const fileReports: ValidateFileReport[] = [];
 
   for (const file of resolvedFiles) {
-    const raw = await readFile(file.absolutePath, 'utf8');
+    const raw = await readDescriptor(file.absolutePath);
     const result = validateDescriptor(raw);
     const warnings =
       result.valid && result.document ? collectDescriptorWarnings(result.document) : [];

@@ -3,7 +3,7 @@ description: 'Validate Stellar Contract Display Descriptors with pane-check, upl
 
 inputs:
   descriptors:
-    description: 'File path, directory, or glob pattern of descriptor JSON files to validate.'
+    description: 'One descriptor path, directory or glob per line.'
     required: false
     default: 'registry/descriptors/*.json'
   strict:
@@ -42,15 +42,22 @@ runs:
         fi
         mkdir -p "$(dirname "$REPORT_PATH")"
 
-        # Disable shell glob expansion so pane-check resolves patterns consistently (including **)
-        set -f
-        read -r -a TARGETS <<< "$DESCRIPTORS"
-        set +f
+        TARGETS=()
+        while IFS= read -r target; do
+          target="${target%$'\r'}"
+          if [[ "$target" =~ [^[:space:]] ]]; then TARGETS+=("$target"); fi
+        done <<< "$DESCRIPTORS"
+        if (( ${#TARGETS[@]} == 0 )); then
+          echo "::error::Provide at least one descriptor target."
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
 
-        ARGS=(validate "${TARGETS[@]}" --json)
+        ARGS=(validate --json)
         if [ "$STRICT" = "true" ]; then
           ARGS+=(--strict)
         fi
+        ARGS+=(-- "${TARGETS[@]}")
 
         EXIT_CODE=0
         node packages/cli/dist/cli.js "${ARGS[@]}" > "$REPORT_PATH" || EXIT_CODE=$?
