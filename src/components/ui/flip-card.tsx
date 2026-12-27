@@ -6,7 +6,7 @@
  * fallback when `prefers-reduced-motion` is enabled.
  */
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { cn } from '../../lib/cn';
 
@@ -22,7 +22,11 @@ export interface FlipCardProps {
 export function FlipCard({ flipped, front, back, className }: FlipCardProps) {
   const prefersReducedMotion = useReducedMotion() ?? false;
 
-  if (prefersReducedMotion) {
+  // Hydrate the same two faces rendered on the server before reading the device preference.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  if (mounted && prefersReducedMotion) {
     return (
       <div className={cn('pane-flip-reduced', className)}>
         <AnimatePresence mode="wait" initial={false}>

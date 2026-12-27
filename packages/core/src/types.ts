@@ -429,6 +429,8 @@ export interface DecodedMuxedRecipient {
 // --- Soroban RPC Client ---
 
 export interface RawLedgerEntryResult {
+  /** Ledger of the individual RPC chunk containing this entry, when available. */
+  observedLedger?: number;
   key: string;
   xdr: string;
   lastModifiedLedgerSeq?: number;

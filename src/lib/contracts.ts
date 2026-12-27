@@ -1,5 +1,5 @@
 import { contract, StrKey, Networks } from '@stellar/stellar-sdk';
-import { createSorobanAttestationProvider, parseSep48Entries, resolveContractExecutable, fetchContractCode } from './pane-core';
+import { createSorobanAttestationProvider, parseSep48Entries, resolveContractExecutable, fetchContractCode, ContractCodeLruCache, isValidLedgerRange, LedgerEntryNotFound } from './pane-core';
 import { DEFAULT_TESTNET_PANE_REGISTRY_ID } from './testnet-registry';
 
 export { DEFAULT_TESTNET_PANE_REGISTRY_ID };
@@ -48,6 +48,8 @@ export function getPaneRegistryContractId(network: Network): string | undefined 
   return mainnetId && StrKey.isValidContract(mainnetId) ? mainnetId : undefined;
 }
 
+export class InvalidCuratorConfiguration extends Error {}
+
 export function getTrustedCurators(network: Network, rejectInvalid = false): string[] {
   const raw =
     network === 'mainnet'
@@ -61,7 +63,7 @@ export function getTrustedCurators(network: Network, rejectInvalid = false): str
   }
   const curators = raw.split(',').map(s => s.trim()).filter(Boolean);
   if (!curators.every(s => StrKey.isValidEd25519PublicKey(s) || StrKey.isValidContract(s))) {
-    if (rejectInvalid) throw new Error('Invalid trusted curator configuration.');
+    if (rejectInvalid) throw new InvalidCuratorConfiguration('Invalid trusted curator configuration.');
     return [];
   }
   return [...new Set(curators)];
@@ -112,17 +114,33 @@ export function getLiveAttestationConfig(network: Network, skipCache: boolean) {
 }
 
 export async function lookup(id: string, network: Network) {
+  try {
+    return await lookupOnNetwork(id, network);
+  } catch (error) {
+    if (error instanceof LedgerEntryNotFound) return null;
+    throw error;
+  }
+}
+
+async function lookupOnNetwork(id: string, network: Network) {
   const { url: rpcUrl, passphrase: networkPassphrase } = networks[network];
   let wasmHash = id.toLowerCase();
   if (StrKey.isValidContract(id)) {
-    const resolved = await resolveContractExecutable({ contractId: id, rpcUrl, networkPassphrase });
+    const resolved = await resolveContractExecutable({
+      contractId: id, rpcUrl, networkPassphrase, requireInstance: true,
+    });
+    if (!isValidLedgerRange(resolved.minLedger, resolved.latestLedger)) throw Error('Invalid instance ledger.');
     if (resolved.kind === 'stellar_asset') {
       return { id, network, sep48: 'Native SAC', wasmHash: null, spec: null };
     }
     if (!resolved.effectiveWasmHash) return null;
     wasmHash = resolved.effectiveWasmHash;
   }
-  const { wasmBytes: bytes } = await fetchContractCode({ wasmHash, rpcUrl, networkPassphrase });
+  // A cached digest proves content, but cannot show availability on this network.
+  const { wasmBytes: bytes, minLedger, latestLedger } = await fetchContractCode({
+    wasmHash, rpcUrl, networkPassphrase, cache: new ContractCodeLruCache(),
+  });
+  if (!isValidLedgerRange(minLedger, latestLedger)) throw Error('Invalid code ledger.');
   let spec = null;
   try {
     spec = parseSep48Entries(contract.Spec.fromWasm(bytes).entries);

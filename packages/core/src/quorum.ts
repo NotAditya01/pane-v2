@@ -253,7 +253,8 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       if (!(resp.byKey instanceof Map) || index.size !== resp.byKey.size ||
           [...index].some(([key, entry]) => {
             const indexed = resp.byKey.get(key);
-            return indexed?.key !== key || indexed.xdr !== entry.xdr;
+            return indexed?.key !== key || indexed.xdr !== entry.xdr ||
+              indexed.observedLedger !== entry.observedLedger;
           })) {
         throw new InvalidLedgerResponse('Ledger index disagrees with raw entries.');
       }
@@ -284,6 +285,12 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       }
     }
 
+    function observedBy(key: string, ledger: number): boolean {
+      const observed = resp.byKey.get(key)?.observedLedger ?? respMin;
+      return isValidPositiveLedger(observed) && observed <= respMax &&
+        observed >= respMin && ledger > 0 && ledger <= observed;
+    }
+
     for (const curator of toFetch) {
       const km = keyMap.get(curator)!;
       const attEntry = decodeContractDataValStrict(resp.byKey.get(km.attB64), km.attKey);
@@ -300,7 +307,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       let attestation: OnChainAttestation | null = null;
       if (attEntry.state === 'ok') {
         attestation = decodeAttestationScVal(attEntry.val, normalizedWasm, curator);
-        if (!attestation || attestation.ledger > respMax) {
+        if (!attestation || !observedBy(km.attB64, attestation.ledger)) {
           malformed = true;
         }
       }
@@ -326,7 +333,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
 
       let rotatedAt: number | null = null;
       if (rotAtEntry.state === 'ok') {
-        if (rotAtEntry.val.type === 'scvU32' && rotAtEntry.val.u32 > 0 && rotAtEntry.val.u32 <= respMax) {
+        if (rotAtEntry.val.type === 'scvU32' && observedBy(km.rotAtB64, rotAtEntry.val.u32)) {
           rotatedAt = rotAtEntry.val.u32;
         } else {
           malformed = true;

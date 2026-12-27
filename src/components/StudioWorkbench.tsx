@@ -123,7 +123,7 @@ export function StudioWorkbench({ entries, initial, registries }: {
     initial.file === 'trustless-work-escrow.json' ? TRUSTLESS_WORK_TESTNET_ESCROW_ID : '',
   );
   const [network, setNetwork] = useState<'testnet' | 'mainnet'>('testnet');
-  const [localSample, setLocalSample] = useState(initial.file === 'pane-registry.json');
+  const [localSample, setLocalSample] = useState(false);
   const [revision, refreshValidation] = useState(0);
   const [uri, setUri] = useState('');
   const [statusNotice, setStatusNotice] = useState<{
@@ -133,8 +133,8 @@ export function StudioWorkbench({ entries, initial, registries }: {
   } | null>(
     initial.file === 'pane-registry.json'
       ? {
-          tone: 'good',
-          text: 'Loaded Pane Registry (local Testnet build · 2 functions)',
+          tone: 'warn',
+          text: 'Select the Pane Registry sample to use its local Testnet interface, or check a live contract.',
           detail: shortWasmHash(initial.wasmHash),
         }
       : initial.file === 'trustless-work-escrow.json'

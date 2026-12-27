@@ -229,6 +229,19 @@ describe('registry evidence boundaries', () => {
     await expect(client([item]).getLedgerEntries([...keys, key])).rejects.toThrow(/unexpected/);
     expect((await checkQuorum({ ...options, rpcClient: client([item]) })).status).toBe('verified');
   });
+  it('bounds votes by their own chunk rather than the newest response', async () => {
+    const curators = [C1, ...Array.from({ length: 50 }, () => Keypair.random().publicKey())];
+    let calls = 0;
+    const rpcClient = createSorobanRpcClient({
+      networkPassphrase: Networks.TESTNET,
+      fetchFn: async () => Response.json({ result: ++calls === 1
+        ? { latestLedger: 99, entries: [item] } : { latestLedger: 101, entries: [] } }),
+    });
+    expect(await checkQuorum({ ...options, curators, rpcClient })).toMatchObject({
+      status: 'unverified', indeterminate: true, verifiedCount: 0, minLedger: 99, latestLedger: 101,
+    });
+    expect(calls).toBe(2);
+  });
   it('rejects conflicting injected indexes', async () => {
     const rpcClient = makeRegistryMockRpc({});
     rpcClient.getLedgerEntries = async () => ({

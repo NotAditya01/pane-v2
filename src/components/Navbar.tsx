@@ -9,7 +9,7 @@ import { ThemeToggle } from './ThemeToggle';
 const links = [
   ['Try it', '/preview'],
   ['Label builder', '/studio'],
-  ['Verified contracts', '/registry'],
+  ['Contract catalog', '/registry'],
 ] as const;
 
 export function Navbar() {

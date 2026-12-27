@@ -495,7 +495,6 @@ function reconcileSpendingIntent(params: {
     for (const change of stateChanges) {
       if (change.delta === 0n) continue;
       const sameAsset = normalizeDeltaAssetId(change, networkPassphrase) === contractId;
-      if (change.delta > 0n && !sameAsset) continue;
       if (!sameAsset || normalizeRecipientAddress(change.account) !== holder || change.delta > 0n) {
         return mismatch('SAC burn produced an unexpected asset, account or credit.');
       }

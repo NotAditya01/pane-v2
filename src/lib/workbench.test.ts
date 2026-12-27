@@ -155,6 +155,16 @@ it('decodes Soroban attestation ScVals and passes skipCache through live config'
   expect(cfgSkip?.trustedCurators).toEqual([DEFAULT_TESTNET_TRUSTED_CURATOR]);
 });
 
+it('requires a fresh network lookup even for a known SAC and treats missing entries as absent', async () => {
+  const { GET } = await import('../app/api/contract/[id]/route');
+  const { Asset } = await import('@stellar/stellar-sdk');
+  const id = Asset.native().contractId(Networks.TESTNET);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ result: { latestLedger: 77, entries: [] } }));
+  const resp = await GET(new Request('http://localhost/?network=testnet'), { params: Promise.resolve({ id }) });
+  expect(resp.status).toBe(404);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it('rejects unsupported networks and malformed parameters before RPC', async () => {
   const { GET } = await import('../app/api/contract/[id]/route');
   const params = Promise.resolve({ id: localHash });
@@ -177,6 +187,7 @@ it('rejects unsupported networks and malformed parameters before RPC', async () 
     );
     expect(response.status).toBe(400);
   }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('formats provenance badges cleanly and caps infinite-allowance Reflector USD display', () => {

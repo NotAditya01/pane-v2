@@ -12,6 +12,8 @@ export interface UsePanePreviewOptions {
   rpcUrl?: string;
   rpcClient?: SorobanRpcClient;
   fetchFn?: typeof fetch;
+  /** Optional stable identity for inline services. Change whenever their network or behavior changes. */
+  serviceKey?: string;
   manifest?: string | DescriptorDocument;
   registryUrl?: string;
   curators?: string[];
@@ -59,7 +61,7 @@ function createAbortAwareFetch(
  * and live TOCTOU freshness tracking (`ageSeconds`).
  */
 export function usePanePreview(options: UsePanePreviewOptions): UsePanePreviewResult {
-  const { enabled = true, xdr, rpcClient, fetchFn, ...inputs } = options;
+  const { enabled = true, xdr, rpcClient, fetchFn, serviceKey, ...inputs } = options;
   const [refreshTick, setRefreshTick] = useState(0);
   const refresh = useCallback(() => setRefreshTick(t => t + 1), []);
 
@@ -71,7 +73,8 @@ export function usePanePreview(options: UsePanePreviewOptions): UsePanePreviewRe
   const key = invalidQuorum ? '' : JSON.stringify(inputs);
   const request = useMemo(() => enabled && xdr && key ? {
     ...JSON.parse(key) as typeof inputs, xdr, rpcClient, fetchFn,
-  } : null, [enabled, xdr, key, rpcClient, fetchFn, refreshTick]);
+  } : null, [enabled, xdr, key, serviceKey, serviceKey === undefined ? rpcClient : null,
+    serviceKey === undefined ? fetchFn : null, refreshTick]);
   const [result, setResult] = useState<{
     request: typeof request;
     preview: PanePreview | null;

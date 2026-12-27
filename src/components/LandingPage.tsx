@@ -38,7 +38,6 @@ import { FlipCard } from './ui/flip-card';
 import { TracingBeam } from './ui/tracing-beam';
 import { ScrollReveal } from './ui/scroll-reveal';
 import {
-  PANE_TESTNET_REGISTRY_ID,
   shortContractId,
   shortWasmHash,
   stellarExpertContractUrl,
@@ -242,7 +241,7 @@ const preview = await buildPreview({
 console.log(preview.status, preview.intent.headline);
 // After successful simulation and quorum: "verified", "Attest contract descriptor"`;
 
-export function LandingPage({ sample }: { sample: RegistrySample }) {
+export function LandingPage({ sample, registryId }: { sample: RegistrySample; registryId?: string }) {
   const { SCROLL_STATES, MODE_CONTENT } = sampleContent(sample);
   const sampleRawXdr = sample.xdr;
   const prefersReducedMotion = useReducedMotion() ?? false;
@@ -845,9 +844,9 @@ export function LandingPage({ sample }: { sample: RegistrySample }) {
             </Terminal>
 
             <div className="proof-list">
-              <a
+              {registryId && <a
                 className="proof-row"
-                href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
+                href={stellarExpertContractUrl(registryId, 'testnet')}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -855,12 +854,12 @@ export function LandingPage({ sample }: { sample: RegistrySample }) {
                   <span className="proof-row-title">Testnet registry</span>
                   <span className="proof-row-sub">
                     Inspect deployed registry contract{' '}
-                    <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span> on
+                    <span className="mono">{shortContractId(registryId)}</span> on
                     Stellar Expert.
                   </span>
                 </div>
                 <ExternalLink className="icon-sm text-[var(--muted)]" aria-hidden="true" />
-              </a>
+              </a>}
 
               <Link className="proof-row" href={`/registry/${TRUSTLESS_ESCROW_WASM_HASH}`}>
                 <div>

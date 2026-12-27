@@ -133,6 +133,10 @@ describe('rpc & resolver', () => {
     expect(resolved.sacMetadata?.symbol).toBe('XLM');
     expect(resolved.stale).toBe(false);
     expect(rpcClient.getLedgerEntries).not.toHaveBeenCalled();
+    await expect(resolveContractExecutable({
+      contractId: xlmSac, networkPassphrase: Networks.TESTNET, rpcClient, requireInstance: true,
+    })).rejects.toThrow(/not found/);
+    expect(rpcClient.getLedgerEntries).toHaveBeenCalledOnce();
   });
 
   it('resolves direct Wasm executable and detects hash drift as stale', async () => {

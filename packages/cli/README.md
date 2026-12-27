@@ -51,7 +51,7 @@ node packages/cli/dist/cli.js verify ./candidate.json --contract "$CONTRACT_ID" 
 | `verify` option | Effect |
 | --- | --- |
 | `--curator <G...>` | Repeat for each trusted Ed25519 public key. |
-| `--registry <C...>` or `--registry-contract <C...>` | Registry contract. With curators configured, the CLI checks `PANE_REGISTRY_<NETWORK>_CONTRACT_ID` first (`MAINNET` for `public`), then `PANE_REGISTRY_CONTRACT_ID`. An injected environment replaces the process environment. |
+| `--registry <C...>` or `--registry-contract <C...>` | Registry contract. With curators configured, the CLI checks `PANE_REGISTRY_<NETWORK>_CONTRACT_ID` first (`MAINNET` for `public`), then `PANE_REGISTRY_CONTRACT_ID` only for Testnet. An injected environment replaces the process environment. |
 | `--quorum <n>` | Positive threshold up to the distinct configured curator count. Defaults to all distinct configured curators. A revocation can veto quorum. |
 | `--expected-hash <hex>` | Require a 64-hex SHA-256 of the descriptor text. This is separate from the Wasm hash. |
 | `--function <name>` | Require a valid descriptor entry for the named function. |

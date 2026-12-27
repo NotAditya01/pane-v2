@@ -205,7 +205,7 @@ export async function verifyAttestation(
       typeof value.wasmHash === 'string' && value.wasmHash.toLowerCase() === wasmHash.toLowerCase() &&
       typeof value.descriptorSha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.descriptorSha256) &&
       typeof value.uri === 'string' && typeof value.revoked === 'boolean' &&
-      Number.isSafeInteger(value.ledger) && value.ledger > 0);
+      Number.isSafeInteger(value.ledger) && value.ledger > 0 && value.ledger <= 0xffffffff);
     const attestation = validRecord ? value : null;
     const hashRevoked = veto.status === 'fulfilled' && veto.value === true;
     if (trustedSet.has(curator) && (record.status === 'rejected' || veto.status === 'rejected' ||

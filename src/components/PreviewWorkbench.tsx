@@ -671,6 +671,9 @@ export function PreviewWorkbench({
                               })}
                             </div>
 
+                            {(call.omittedFieldCount ?? 0) > 0 && (
+                              <p>{call.omittedFieldCount} nested field(s) unavailable. Inspect raw arguments.</p>
+                            )}
                             {call.omittedParameterCount > 0 && (
                               <p className="mt-3 text-[14px]">
                                 {call.omittedParameterCount} extra argument(s) hidden from summary.

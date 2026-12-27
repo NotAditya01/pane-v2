@@ -767,6 +767,7 @@ describe('direct SAC burn evidence', () => {
     ['zero with debit', 0n, [debit(1n)], 'intent_mismatch'],
     ['wrong holder', 100n, [debit(100n, USDC_SAC, CURATOR)], 'intent_mismatch'],
     ['wrong asset', 100n, [debit(100n, XLM_SAC)], 'intent_mismatch'],
+    ['foreign credit', 100n, [debit(100n), debit(-1n, XLM_SAC)], 'intent_mismatch'],
     ['credit', 100n, [debit(100n), debit(-100n, USDC_SAC, CURATOR)], 'intent_mismatch'],
     ['issuer', 100n, [], 'unverified'],
   ] as const)('%s', async (name, amount, changes, status) => {

@@ -107,6 +107,7 @@ export type { CreateSorobanRpcClientOptions } from './rpc.js';
 export {
   DEFAULT_CONTRACT_CODE_LRU_CAPACITY,
   ContractCodeLruCache,
+  LedgerEntryNotFound,
   defaultContractCodeCache,
   buildContractInstanceLedgerKey,
   buildExecutableTagLedgerKey,

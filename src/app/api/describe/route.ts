@@ -10,6 +10,7 @@ import { fetchReflectorPriceViaRpc } from '../../../lib/pane-core/reflector';
 import {
   getLatestLedger,
   getLiveAttestationConfig,
+  InvalidCuratorConfiguration,
   isNetwork,
   networks,
   lookup,
@@ -123,7 +124,10 @@ export async function POST(req: Request) {
       }),
       { headers: { 'Content-Type': 'application/json' } },
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof InvalidCuratorConfiguration) {
+      return Response.json({ error: error.message }, { status: 500 });
+    }
     return bad('Unable to decode this Soroban transaction or SEP-43 preimage.');
   }
 }

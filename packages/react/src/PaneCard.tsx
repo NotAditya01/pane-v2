@@ -608,6 +608,9 @@ export function PaneCard({
             </dl>
           )}
 
+          {(preview.intent.omittedFieldCount ?? 0) > 0 && (
+            <div>{preview.intent.omittedFieldCount} nested field(s) unavailable. Inspect raw arguments.</div>
+          )}
           {(preview.intent.omittedParameterCount ?? 0) > 0 && (
             <div style={{ marginTop: 8, fontSize: 12, color: '#475569' }}>
               {preview.intent.omittedParameterCount} parameter(s) omitted from summary — inspect raw details below.

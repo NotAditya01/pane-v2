@@ -337,6 +337,18 @@ describe('pane-check CLI', () => {
       expect(badQuorum.exitCode).toBe(2);
     });
 
+    it('isolates injected registry settings by network', async () => {
+      const mockVerify = vi.fn(async (_opts: VerifyManifestOptions) => makeMockVerifyResult('unverified'));
+      for (const network of ['testnet', 'standalone', 'futurenet']) {
+        await runCli(['verify', '--contract', VALID_CONTRACT_ID, '--network', network,
+          '--curator', VALID_CURATOR_1, PANE_REGISTRY_DESCRIPTOR], {
+          cwd: REPO_ROOT, env: { PANE_REGISTRY_CONTRACT_ID: VALID_REGISTRY_ID }, deps: { verifyManifest: mockVerify },
+        });
+        expect(mockVerify.mock.lastCall?.[0].registryContractId)
+          .toBe(network === 'testnet' ? VALID_REGISTRY_ID : undefined);
+      }
+    });
+
     it('exits 0 on verified status and forwards flags to verifyManifest', async () => {
       const mockVerify = vi.fn(async (_opts: VerifyManifestOptions) =>
         makeMockVerifyResult('verified', {

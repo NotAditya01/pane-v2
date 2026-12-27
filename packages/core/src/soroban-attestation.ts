@@ -92,7 +92,7 @@ export function createSorobanAttestationProvider(
 ): AttestationProvider {
   const { rpcUrl, contractId, networkPassphrase, timeoutMs = 6000, simulate } = opts;
 
-  async function callReadOnly(fn: string, ...args: xdr.ScVal[]): Promise<xdr.ScVal | null> {
+  async function callReadOnly(fn: string, ...args: xdr.ScVal[]) {
     const contract = new Contract(contractId);
     const dummy = Keypair.random();
     const tx = new TransactionBuilder(new Account(dummy.publicKey(), '0'), {
@@ -104,7 +104,7 @@ export function createSorobanAttestationProvider(
       .build();
 
     if (simulate) {
-      return simulate(tx);
+      return { retval: await simulate(tx), latestLedger: undefined };
     }
 
     const server = new rpc.Server(rpcUrl, { timeout: timeoutMs });
@@ -112,7 +112,10 @@ export function createSorobanAttestationProvider(
     if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
       throw new Error(`Soroban RPC simulation failed for ${fn} on ${contractId}.`);
     }
-    return sim.result.retval;
+    if (!Number.isSafeInteger(sim.latestLedger) || sim.latestLedger < 1) {
+      throw new Error('Invalid simulation ledger.');
+    }
+    return { retval: sim.result.retval, latestLedger: sim.latestLedger };
   }
 
   return {
@@ -120,20 +123,20 @@ export function createSorobanAttestationProvider(
 
     async getAttestation(wasmHash: string, curator: string): Promise<OnChainAttestation | null> {
       if (!isHex32(wasmHash)) return null;
-      const retval = await callReadOnly(
+      const { retval, latestLedger } = await callReadOnly(
         'get',
         xdr.ScVal.scvBytes(hexToBytes(wasmHash)),
         Address.fromString(curator).toScVal(),
       );
       if (retval?.type === 'scvVoid') return null;
       const attestation = decodeAttestationScVal(retval, wasmHash, curator);
-      if (!attestation) throw new Error('Malformed registry attestation.');
+      if (!attestation || (latestLedger !== undefined && attestation.ledger > latestLedger)) throw new Error('Malformed registry attestation.');
       return attestation;
     },
 
     async isHashRevoked(curator: string, descriptorSha256: string): Promise<boolean> {
       if (!isHex32(descriptorSha256)) throw new Error('Invalid revocation digest.');
-      const retval = await callReadOnly(
+      const { retval } = await callReadOnly(
         'is_hash_revoked',
         Address.fromString(curator).toScVal(),
         xdr.ScVal.scvBytes(hexToBytes(descriptorSha256)),

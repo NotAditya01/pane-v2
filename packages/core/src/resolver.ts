@@ -128,7 +128,11 @@ function formatTagForDisplay(tag: xdr.XdrString): string {
   return printable ? tag.toString() : `0x${bytesToHex(bytes)}`;
 }
 
+export class LedgerEntryNotFound extends Error {}
+
 export interface ResolveContractExecutableOptions {
+  /** Require network evidence even for locally recognized asset contracts. */
+  requireInstance?: boolean;
   contractId: string;
   networkPassphrase: string;
   rpcUrl?: string;
@@ -187,7 +191,7 @@ export async function resolveContractExecutable(
 
   // 1. Offline SAC verification first
   const sacMeta = resolveVerifiedSacAsset(contractId, networkPassphrase, extraSacAssets);
-  if (sacMeta) {
+  if (sacMeta && !options.requireInstance) {
     return {
       contractId,
       kind: 'stellar_asset',
@@ -208,7 +212,7 @@ export async function resolveContractExecutable(
   const rawInstance = instanceResp.byKey.get(instanceKeyB64);
 
   if (!rawInstance) {
-    throw new Error(`ContractInstance not found on-chain for contract ${contractId}.`);
+    throw new LedgerEntryNotFound(`ContractInstance not found on-chain for contract ${contractId}.`);
   }
 
   const entryData = xdr.LedgerEntryData.fromXdr(rawInstance.xdr, 'base64');
@@ -420,7 +424,7 @@ export async function fetchContractCode(options: FetchContractCodeOptions): Prom
   const resp = await client.getLedgerEntries([key]);
   const rawEntry = resp.byKey.get(keyB64);
   if (!rawEntry) {
-    throw new Error(`ContractCode not found on-chain for Wasm hash ${normalizedHash}.`);
+    throw new LedgerEntryNotFound(`ContractCode not found on-chain for Wasm hash ${normalizedHash}.`);
   }
 
   const data = xdr.LedgerEntryData.fromXdr(rawEntry.xdr, 'base64');

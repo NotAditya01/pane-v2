@@ -2,12 +2,16 @@ import { ExternalLink } from 'lucide-react';
 import { registry } from '../../lib/registry-fs';
 import { RegistryList } from '../../components/RegistryList';
 import {
-  PANE_TESTNET_REGISTRY_ID,
   shortContractId,
   stellarExpertContractUrl,
 } from '../../lib/display';
 
+import { getPaneRegistryContractId } from '../../lib/contracts';
+
+export const dynamic = 'force-dynamic';
+
 export default function RegistryPage() {
+  const registryId = getPaneRegistryContractId('testnet');
   const entries = registry();
 
   return (
@@ -20,16 +24,16 @@ export default function RegistryPage() {
           </p>
         </div>
 
-        <a
+        {registryId && <a
           className="testnet-pill"
-          href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
+          href={stellarExpertContractUrl(registryId, 'testnet')}
           target="_blank"
           rel="noreferrer"
         >
           <span className="status-dot" aria-hidden="true" />
-          <span>Testnet registry · {shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
+          <span>Testnet registry · {shortContractId(registryId)}</span>
           <ExternalLink className="icon-xs" aria-hidden="true" />
-        </a>
+        </a>}
       </div>
 
       <RegistryList entries={entries} />

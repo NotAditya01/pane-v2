@@ -100,7 +100,8 @@ export async function runVerifyCommand(
 
   const env = io.env ?? process.env;
   const suffix = network === 'public' ? 'MAINNET' : network.toUpperCase();
-  const envRegistry = env[`PANE_REGISTRY_${suffix}_CONTRACT_ID`] ?? env.PANE_REGISTRY_CONTRACT_ID;
+  const envRegistry = env[`PANE_REGISTRY_${suffix}_CONTRACT_ID`] ??
+    (network === 'testnet' ? env.PANE_REGISTRY_CONTRACT_ID : undefined);
   const rawRegistry = options.registryContractId ?? (curators.length > 0 ? envRegistry : undefined);
   const registryContractId = rawRegistry
     ? assertValidContractId(rawRegistry, '--registry')

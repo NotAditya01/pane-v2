@@ -178,8 +178,9 @@ export function createSorobanRpcClient(
           anyInvalidLedger = true;
         }
         for (const entry of indexLedgerEntries(chunk, res.entries ?? []).values()) {
-          allEntries.push(entry);
-          byKey.set(entry.key, entry);
+          const observed = { ...entry, observedLedger: res.latestLedger };
+          allEntries.push(observed);
+          byKey.set(entry.key, observed);
         }
       }
 

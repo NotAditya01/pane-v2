@@ -26,7 +26,7 @@ export function Details({ preview }: { preview: PanePreview }) {
 
 ## Review a Testnet transaction
 
-Keep `rpcClient` and `fetchFn` stable across renders. A changed identity triggers a new request. This example uses a module-level fetch function. For a custom client use `useMemo` with the endpoint and network as dependencies.
+Keep `rpcClient` and `fetchFn` stable across renders. A changed identity triggers a new request. This example uses a module-level fetch function. For a custom client use `useMemo` with the endpoint and network as dependencies. For inline services you can supply `serviceKey`. A stable key reuses the current request across rerenders. Change it whenever the service, RPC endpoint or behavior changes.
 
 ```tsx
 "use client"
