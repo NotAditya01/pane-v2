@@ -41,7 +41,8 @@ afterEach(() => {
 });
 it('binds trust to the local release fixture and its exact UTF-8 bytes', async () => {
   const entry = registry().find((e) => e.wasmHash === localHash)!;
-  expect(await validate(entry.json)).toMatchObject({
+  expect((await validate(entry.json)).source).toBeNull();
+  expect(await validate(entry.json, undefined, true)).toMatchObject({
     issues: [],
     source: 'Local M1',
     hash: entry.descriptor_sha256,
@@ -131,7 +132,9 @@ it('decodes Soroban attestation ScVals and passes skipCache through live config'
         op0.body.invokeHostFunctionOp.hostFunction.type === 'hostFunctionTypeInvokeContract'
           ? op0.body.invokeHostFunctionOp.hostFunction.invokeContract.functionName.toString()
           : '';
-      return fnName === 'get' ? mapVal : xdr.ScVal.scvBool(true);
+      if (fnName === 'get') return mapVal;
+      expect(fnName).toBe('is_hash_revoked');
+      return xdr.ScVal.scvBool(true);
     },
   });
 
@@ -201,7 +204,7 @@ it('formats provenance badges cleanly and caps infinite-allowance Reflector USD 
     isInfiniteAllowance: true,
   });
   expect(inf.isUnlimited).toBe(true);
-  expect(inf.headline).toBe('Unlimited (> $10³⁰ · Reflector estimate)');
+  expect(inf.headline).toBe('Unlimited (≥ $10³⁰ · Reflector estimate)');
   expect(inf.exactFormatted).toBe('$17,011,860,407,795,035,084,058,214,733,738.74');
 
   const normal = formatReflectorUsdDisplay('12345.67');

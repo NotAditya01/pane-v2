@@ -60,6 +60,15 @@ describe('registry/descriptors', () => {
     });
   }
 
+  it('tracks every historical template with unclassified amounts separately from starters', () => {
+    const unclassified = descriptorFiles.filter(file =>
+      Object.values(getDescriptorById(file)!.functions).some(fn =>
+        fn.fields?.some(field => field.format === 'amount' && !field.role)));
+    expect(unclassified).toEqual([
+      'aquarius-amm-front.json', 'aquarius-amm-router.json', 'trustless-work-escrow.json',
+    ]);
+  });
+
   for (const file of STARTER_TEMPLATE_FILES) {
     it(`enforces explicit role on every amount field in starter descriptor ${file}`, () => {
       const raw = readFileSync(join(DESCRIPTORS_DIR, file), 'utf8');

@@ -96,6 +96,24 @@ export const demos = [
   fixture(3, instance, 'register', args, [address(other), ...args.slice(1)]),
   fixture(4, instance, 'register', args),
 ];
+export function landingSample() {
+  const xdr = demos[0]!;
+  const op = decodeXdr(xdr).operations[0]!;
+  const wasm = op.args[1]?.scVal;
+  const digest = op.args[2]?.scVal;
+  if (op.functionName !== 'register' || wasm?.type !== 'scvBytes' || digest?.type !== 'scvBytes') {
+    throw new Error('Expected the registry demo.');
+  }
+  return {
+    xdr,
+    contractId: op.contractId,
+    curator: op.args[0]!.rawValue,
+    wasmHash: Buffer.from(wasm.bytes.toBytes()).toString('hex'),
+    descriptorHash: Buffer.from(digest.bytes.toBytes()).toString('hex'),
+    fee: TransactionBuilder.fromXDR(xdr, Networks.TESTNET).fee,
+  };
+}
+
 export function demoOptions(
   index: number,
   revoked: boolean,

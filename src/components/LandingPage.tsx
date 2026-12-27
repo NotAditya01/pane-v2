@@ -39,12 +39,13 @@ import { TracingBeam } from './ui/tracing-beam';
 import { ScrollReveal } from './ui/scroll-reveal';
 import {
   PANE_TESTNET_REGISTRY_ID,
-  TRUSTLESS_WORK_TESTNET_ESCROW_ID,
   shortContractId,
   shortWasmHash,
   stellarExpertContractUrl,
 } from '../lib/display';
-import { PANE_REGISTRY_WASM_HASH } from '../lib/testnet-registry';
+import type { landingSample } from '../lib/demos';
+
+type RegistrySample = ReturnType<typeof landingSample>;
 
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -59,9 +60,6 @@ const modeOptions: readonly SegmentedOption<InteractiveMode>[] = [
   { id: 'revoked', label: 'Revoked', dotTone: 'bad' },
   { id: 'raw', label: 'Raw XDR', dotTone: 'neutral' },
 ];
-
-export const DEFAULT_SAMPLE_RAW_XDR =
-  'AAAAAgAAAAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAA+gAAAAAAAAAAgAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMAAAAIcmVnaXN0ZXIAAAABAAAAEgAAAAAAAAAAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAAAAAAAAAAAAAA=';
 
 interface ScrollStateItem {
   id: 'verified' | 'unlimited' | 'revoked';
@@ -78,160 +76,165 @@ interface ScrollStateItem {
   previewChecks: readonly string[];
 }
 
-const SCROLL_STATES: readonly ScrollStateItem[] = [
-  {
-    id: 'verified',
-    tone: 'good',
-    pill: 'Verified call',
-    intent: 'Simulate a contract label attestation on the Pane Testnet registry.',
-    body: 'In this example, the descriptor covers the deployed Wasm and its digest matches a simulated curator attestation.',
-    meta: 'Simulated active attestation',
-    linkLabel: 'Inspect verified sample',
-    href: '/preview?demo=0',
-    previewBanner: 'Verified contract label',
-    previewContract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
-    previewValue: 'Active attestation · 0 token spend',
-    previewChecks: [
-      `Wasm hash ${shortWasmHash(PANE_REGISTRY_WASM_HASH)} matched`,
-      'Simulated active curator attestation',
-      '0 hidden nested sub-invocations',
-    ],
-  },
-  {
-    id: 'unlimited',
-    tone: 'warn',
-    pill: 'Unlimited token access',
-    intent: 'Allows a spender contract to transfer all of your USDC.',
-    body: 'Flags open-ended spending caps immediately and caps extreme Reflector dollar estimates so warnings stay readable.',
-    meta: 'Est. exposure: Unlimited (> $10³⁰ · Reflector)',
-    linkLabel: 'Inspect unlimited sample',
-    href: '/preview?demo=1',
-    previewBanner: 'Warning · Unlimited USDC access',
-    previewContract: 'Built-in Stellar token (USDC)',
-    previewValue: 'Unlimited (> $10³⁰ · Reflector)',
-    previewChecks: [
-      'INFINITE_ALLOWANCE flagged on i128::MAX cap',
-      'Reflector USD cap applied for readable warning',
-      'Expiration ledger 5,000,000 shown clearly',
-    ],
-  },
-  {
-    id: 'revoked',
-    tone: 'bad',
-    pill: 'Label revoked',
-    intent: 'Author withdrew this description. Showing raw call data only.',
-    body: 'When a curator revokes a label or the file hash drifts, Pane blocks the copy and falls back to raw arguments.',
-    meta: 'Fallback: Unlabeled action',
-    linkLabel: 'Simulate revocation',
-    href: '/preview?demo=3',
-    previewBanner: 'Label revoked by author',
-    previewContract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
-    previewValue: 'Unlabeled action · Raw args only',
-    previewChecks: [
-      'Simulated registry returned revoked = true',
-      'Human-readable label blocked (fail closed)',
-      'Raw function name and ScVal arguments exposed',
-    ],
-  },
-];
+function sampleContent(sample: RegistrySample) {
+  const SCROLL_STATES: readonly ScrollStateItem[] = [
+    {
+      id: 'verified',
+      tone: 'good',
+      pill: 'Verified call',
+      intent: 'Simulate a contract label attestation on the Pane Testnet registry.',
+      body: 'In this example, the descriptor covers the deployed Wasm and its digest matches a simulated curator attestation.',
+      meta: 'Simulated active attestation',
+      linkLabel: 'Inspect verified sample',
+      href: '/preview?demo=0',
+      previewBanner: 'Verified contract label',
+      previewContract: `Pane Registry (${shortContractId(sample.contractId)})`,
+      previewValue: 'Active attestation · 0 token spend',
+      previewChecks: [
+        `Wasm hash ${shortWasmHash(sample.wasmHash)} matched`,
+        'Simulated active curator attestation',
+        '0 hidden nested sub-invocations',
+      ],
+    },
+    {
+      id: 'unlimited',
+      tone: 'warn',
+      pill: 'Unlimited token access',
+      intent: 'Allows a spender contract to transfer all of your USDC.',
+      body: 'Flags open-ended spending caps immediately and caps extreme Reflector dollar estimates so warnings stay readable.',
+      meta: 'Est. exposure: Unlimited (> $10³⁰ · Reflector)',
+      linkLabel: 'Inspect unlimited sample',
+      href: '/preview?demo=1',
+      previewBanner: 'Warning · Unlimited USDC access',
+      previewContract: 'Built-in Stellar token (USDC)',
+      previewValue: 'Unlimited (> $10³⁰ · Reflector)',
+      previewChecks: [
+        'INFINITE_ALLOWANCE flagged on i128::MAX cap',
+        'Reflector USD cap applied for readable warning',
+        'Expiration ledger 5,000,000 shown clearly',
+      ],
+    },
+    {
+      id: 'revoked',
+      tone: 'bad',
+      pill: 'Label revoked',
+      intent: 'Author withdrew this description. Showing raw call data only.',
+      body: 'When a curator revokes a label or the file hash drifts, Pane blocks the copy and falls back to raw arguments.',
+      meta: 'Fallback: Unlabeled action',
+      linkLabel: 'Simulate revocation',
+      href: '/preview?demo=3',
+      previewBanner: 'Label revoked by author',
+      previewContract: `Pane Registry (${shortContractId(sample.contractId)})`,
+      previewValue: 'Unlabeled action · Raw args only',
+      previewChecks: [
+        'Simulated registry returned revoked = true',
+        'Human-readable label blocked (fail closed)',
+        'Raw function name and ScVal arguments exposed',
+      ],
+    },
+  ];
 
-const MODE_CONTENT: Record<
-  InteractiveMode,
-  {
-    tone: 'good' | 'warn' | 'bad' | 'neutral';
-    banner: string;
-    intent: string;
-    contract: string;
-    value: string;
-    valueTone?: 'warn' | 'bad';
-    rawFn: string;
-    authSummary: string;
-    previewHref: string;
-    proof: {
-      attestation: string;
-      wasmHash: string;
-      registry: string;
-      revocationPolicy: string;
-    };
-  }
-> = {
-  verified: {
-    tone: 'good',
-    banner: 'Verified contract label',
-    intent: 'Simulate a descriptor attestation on the Pane Testnet registry.',
-    contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
-    value: 'Active attestation · 0 token spend',
-    rawFn: `register(curator: GABC…7K2M, wasm_hash: ${shortWasmHash(PANE_REGISTRY_WASM_HASH)})`,
-    authSummary: `Source account authorizes 1 call on ${shortContractId(PANE_TESTNET_REGISTRY_ID)} (register).`,
-    previewHref: '/preview?demo=0',
-    proof: {
-      attestation: 'Simulated active curator attestation',
-      wasmHash: PANE_REGISTRY_WASM_HASH,
-      registry: PANE_TESTNET_REGISTRY_ID,
-      revocationPolicy: 'The descriptor digest matches the simulated active attestation.',
+  const MODE_CONTENT: Record<
+    InteractiveMode,
+    {
+      tone: 'good' | 'warn' | 'bad' | 'neutral';
+      banner: string;
+      intent: string;
+      contract: string;
+      value: string;
+      valueTone?: 'warn' | 'bad';
+      rawFn: string;
+      authSummary: string;
+      previewHref: string;
+      proof: {
+        attestation: string;
+        wasmHash: string;
+        registry: string;
+        revocationPolicy: string;
+      };
+    }
+  > = {
+    verified: {
+      tone: 'good',
+      banner: 'Verified contract label',
+      intent: 'Simulate a descriptor attestation on the Pane Testnet registry.',
+      contract: `Pane Registry (${shortContractId(sample.contractId)})`,
+      value: 'Active attestation · 0 token spend',
+      rawFn: `register(curator: ${shortContractId(sample.curator)}, wasm_hash: ${shortWasmHash(sample.wasmHash)})`,
+      authSummary: `Source account authorizes 1 call on ${shortContractId(sample.contractId)} (register).`,
+      previewHref: '/preview?demo=0',
+      proof: {
+        attestation: 'Simulated active curator attestation',
+        wasmHash: sample.wasmHash,
+        registry: sample.contractId,
+        revocationPolicy: 'The descriptor digest matches the simulated active attestation.',
+      },
     },
-  },
-  unlimited: {
-    tone: 'warn',
-    banner: 'Warning · Unlimited USDC access',
-    intent: 'Allows spender to transfer all of your USDC.',
-    contract: 'Built-in Stellar token (USDC)',
-    value: 'Unlimited (> $10³⁰ · Reflector estimate)',
-    valueTone: 'warn',
-    rawFn:
-      'approve(from: GABC…7K2M, spender: GDEF…9P4Q, amount: 170141183460469231731687303715884105727)',
-    authSummary: 'Source account authorizes infinite i128::MAX allowance until ledger 5,000,000.',
-    previewHref: '/preview?demo=1',
-    proof: {
-      attestation: 'Built-in SAC formatter · Reflector SEP-40',
-      wasmHash: 'Stellar Asset Contract (protocol built-in)',
-      registry: PANE_TESTNET_REGISTRY_ID,
-      revocationPolicy: 'Risk flag INFINITE_ALLOWANCE raised directly from decoded ScVal i128::MAX.',
+    unlimited: {
+      tone: 'warn',
+      banner: 'Warning · Unlimited USDC access',
+      intent: 'Allows spender to transfer all of your USDC.',
+      contract: 'Built-in Stellar token (USDC)',
+      value: 'Unlimited (> $10³⁰ · Reflector estimate)',
+      valueTone: 'warn',
+      rawFn:
+        'approve(from: GABC…7K2M, spender: GDEF…9P4Q, amount: 170141183460469231731687303715884105727)',
+      authSummary: 'Source account authorizes infinite i128::MAX allowance until ledger 5,000,000.',
+      previewHref: '/preview?demo=1',
+      proof: {
+        attestation: 'Built-in SAC formatter · Reflector SEP-40',
+        wasmHash: 'Stellar Asset Contract (protocol built-in)',
+        registry: 'Protocol built-in',
+        revocationPolicy: 'Risk flag INFINITE_ALLOWANCE raised directly from decoded ScVal i128::MAX.',
+      },
     },
-  },
-  revoked: {
-    tone: 'bad',
-    banner: 'Label revoked by author',
-    intent: 'Author withdrew this description. Showing raw call data only.',
-    contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
-    value: 'Unlabeled action · Verify raw arguments',
-    valueTone: 'bad',
-    rawFn: `register(curator: GDEF…9P4Q, wasm_hash: ${shortWasmHash(PANE_REGISTRY_WASM_HASH)})`,
-    authSummary:
-      'Simulated registry returned revoked=true. Pane blocks the label and falls back to raw args.',
-    previewHref: '/preview?demo=3',
-    proof: {
-      attestation: 'REVOKED_DESCRIPTOR · Fail closed',
-      wasmHash: PANE_REGISTRY_WASM_HASH,
-      registry: PANE_TESTNET_REGISTRY_ID,
-      revocationPolicy: 'The example simulates a curator revocation. Pane renders the raw call.',
+    revoked: {
+      tone: 'bad',
+      banner: 'Label revoked by author',
+      intent: 'Author withdrew this description. Showing raw call data only.',
+      contract: `Pane Registry (${shortContractId(sample.contractId)})`,
+      value: 'Unlabeled action · Verify raw arguments',
+      valueTone: 'bad',
+      rawFn: `register(curator: ${shortContractId(sample.curator)}, wasm_hash: ${shortWasmHash(sample.wasmHash)})`,
+      authSummary:
+        'Simulated registry returned revoked=true. Pane blocks the label and falls back to raw args.',
+      previewHref: '/preview?demo=3',
+      proof: {
+        attestation: 'REVOKED_DESCRIPTOR · Fail closed',
+        wasmHash: sample.wasmHash,
+        registry: sample.contractId,
+        revocationPolicy: 'The example simulates a curator revocation. Pane renders the raw call.',
+      },
     },
-  },
-  raw: {
-    tone: 'neutral',
-    banner: 'Raw transaction envelope',
-    intent: 'Inspect the exact base64 XDR and Soroban authorization tree.',
-    contract: `Pane Registry (${shortContractId(PANE_TESTNET_REGISTRY_ID)})`,
-    value: 'Tx v1 · 1 Soroban contract call',
-    rawFn: DEFAULT_SAMPLE_RAW_XDR,
-    authSummary: 'Root invocation matches top-level contract call with 0 nested sub-invocations.',
-    previewHref: '/preview',
-    proof: {
-      attestation: 'Direct XDR decode · No external trust required',
-      wasmHash: PANE_REGISTRY_WASM_HASH,
-      registry: PANE_TESTNET_REGISTRY_ID,
-      revocationPolicy: 'Envelope decoded locally; auth tree checked for Freighter #2196 mismatches.',
+    raw: {
+      tone: 'neutral',
+      banner: 'Raw transaction envelope',
+      intent: 'Inspect the exact base64 XDR and Soroban authorization tree.',
+      contract: `Pane Registry (${shortContractId(sample.contractId)})`,
+      value: 'Tx v1 · 1 Soroban contract call',
+      rawFn: sample.xdr,
+      authSummary: 'Root invocation matches top-level contract call with 0 nested sub-invocations.',
+      previewHref: '/preview',
+      proof: {
+        attestation: 'Direct XDR decode · No external trust required',
+        wasmHash: sample.wasmHash,
+        registry: sample.contractId,
+        revocationPolicy: 'Envelope decoded locally; auth tree checked for Freighter #2196 mismatches.',
+      },
     },
-  },
-};
+  };
+
+  return { SCROLL_STATES, MODE_CONTENT };
+}
 
 const DEV_SNIPPET = `import { buildPreview } from "@pane/core";
 import { Networks } from "@stellar/stellar-sdk";
 
 const preview = await buildPreview({
   xdr: txXdr,
+  manifest: registryDescriptorJson, // exact pane-registry-v2.json text
   networkPassphrase: Networks.TESTNET,
-  registryContractId: "${PANE_TESTNET_REGISTRY_ID}",
+  registryContractId: registryId,
   curators: trustedCurators,
 });
 
@@ -239,8 +242,9 @@ const preview = await buildPreview({
 console.log(preview.status, preview.intent.headline);
 // "verified", "Attest contract descriptor"`;
 
-export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
-  const sampleRawXdr = sampleXdr || DEFAULT_SAMPLE_RAW_XDR;
+export function LandingPage({ sample }: { sample: RegistrySample }) {
+  const { SCROLL_STATES, MODE_CONTENT } = sampleContent(sample);
+  const sampleRawXdr = sample.xdr;
   const prefersReducedMotion = useReducedMotion() ?? false;
   const [mode, setMode] = useState<InteractiveMode>('unlimited');
   const [rawOpen, setRawOpen] = useState(false);
@@ -359,27 +363,27 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
                       <span className="compare-pane-tag-light">After · Pane</span>
                       <span className="status-pill tone-good">
                         <ShieldCheck className="icon-xs" aria-hidden="true" />
-                        Verified contract
+                        Simulated example
                       </span>
                     </div>
 
                     <p className="compare-intent-sentence">
-                      You approve 100 USDC for Trustless Work Escrow
+                      Register a contract descriptor on the sample registry
                     </p>
 
                     <div className="compare-facts">
                       <div className="compare-fact-row">
-                        <span className="compare-fact-label">Estimated value</span>
-                        <span className="compare-fact-value tabular-nums">$100.00 · Reflector</span>
+                        <span className="compare-fact-label">Wasm hash</span>
+                        <span className="compare-fact-value tabular-nums">{shortWasmHash(sample.wasmHash)}</span>
                       </div>
                       <div className="compare-fact-row">
-                        <span className="compare-fact-label">Network fee</span>
-                        <span className="compare-fact-value tabular-nums">0.0001 XLM</span>
+                        <span className="compare-fact-label">Fee bid</span>
+                        <span className="compare-fact-value tabular-nums">{sample.fee} stroops</span>
                       </div>
                       <div className="compare-fact-row">
                         <span className="compare-fact-label">Smart contract</span>
                         <span className="compare-fact-value mono">
-                          {shortContractId(TRUSTLESS_WORK_TESTNET_ESCROW_ID)}
+                          {shortContractId(sample.contractId)}
                         </span>
                       </div>
                     </div>
@@ -387,15 +391,15 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
                     <div className="compare-verify-strip">
                       <span className="compare-verify-item">
                         <ShieldCheck className="icon-xs text-[var(--good-dot)]" aria-hidden="true" />
-                        Verified on Testnet
+                        Testnet fixture
                       </span>
                       <span className="compare-verify-item">
                         <ShieldCheck className="icon-xs text-[var(--good-dot)]" aria-hidden="true" />
-                        SHA-256 matched
+                        Digest {shortWasmHash(sample.descriptorHash)}
                       </span>
                       <span className="compare-verify-item">
                         <ShieldCheck className="icon-xs text-[var(--good-dot)]" aria-hidden="true" />
-                        No hidden actions
+                        No token amount
                       </span>
                     </div>
                   </div>
@@ -617,7 +621,7 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
               <div>
                 <h3>Inspect how Pane adapts to each signing state</h3>
                 <p>
-                  Switch states to compare the wallet summary against its underlying on-chain proof.
+                  Switch states to compare the wallet summary against its simulated evidence.
                 </p>
               </div>
               <SegmentedControl
@@ -751,7 +755,7 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
                           </span>
                         </div>
                         <div>
-                          <span className="spotlight-detail-label">Testnet registry contract</span>
+                          <span className="spotlight-detail-label">Sample contract</span>
                           <code className="spotlight-detail-value mono">
                             {shortContractId(activeCard.proof.registry)}
                           </code>
@@ -793,7 +797,7 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
               </p>
             </div>
             <Link href="/registry" className="inline-link">
-              <span>Browse verified contracts</span>
+              <span>Browse contract catalog</span>
               <ArrowRight className="icon-sm" aria-hidden="true" />
             </Link>
           </ScrollReveal>
@@ -821,10 +825,11 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
                 ({'{'}
               </TerminalLine>
               <TerminalLine>{'  '}xdr: txXdr,</TerminalLine>
+              <TerminalLine>{'  '}manifest: registryDescriptorJson, // exact pane-registry-v2.json text</TerminalLine>
               <TerminalLine>{'  '}networkPassphrase: Networks.TESTNET,</TerminalLine>
               <TerminalLine>
                 {'  '}registryContractId:{' '}
-                <span className="code-str">&quot;{PANE_TESTNET_REGISTRY_ID}&quot;</span>,
+                <span className="code-str">registryId</span>,
               </TerminalLine>
               <TerminalLine>{'  '}curators: trustedCurators,</TerminalLine>
               <TerminalLine>{'}'});</TerminalLine>
@@ -835,7 +840,7 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
               <TerminalLine>console.log(preview.status, preview.intent.headline);</TerminalLine>
               <TerminalLine variant="output">
                 <span className="code-out-arrow">{'->'}</span>{' '}
-                <span>&quot;verified&quot;, &quot;Attest contract descriptor&quot;</span>
+                <span>After successful simulation and quorum · &quot;verified&quot;, &quot;Attest contract descriptor&quot;</span>
               </TerminalLine>
             </Terminal>
 
@@ -847,7 +852,7 @@ export function LandingPage({ sampleXdr }: { sampleXdr?: string } = {}) {
                 rel="noreferrer"
               >
                 <div>
-                  <span className="proof-row-title">Live Testnet Registry</span>
+                  <span className="proof-row-title">Testnet registry</span>
                   <span className="proof-row-sub">
                     Inspect deployed registry contract{' '}
                     <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span> on

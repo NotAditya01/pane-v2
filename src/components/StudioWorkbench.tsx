@@ -20,7 +20,6 @@ import type { Entry } from '../lib/registry-fs';
 import type { Sep48Spec } from '../lib/pane-core';
 import { validate } from '../app/studio/validate';
 import {
-  PANE_TESTNET_REGISTRY_ID,
   TRUSTLESS_WORK_TESTNET_ESCROW_ID,
   shortContractId,
   shortWasmHash,
@@ -38,7 +37,7 @@ const editorModeOptions: readonly SegmentedOption<EditorMode>[] = [
   { id: 'simple', label: 'Simple form' },
   { id: 'json', label: 'Raw JSON' },
 ];
-const editorModeOrder: readonly EditorMode[] = ['simple', 'json'];
+const editorModeOrder = editorModeOptions.map(option => option.id);
 
 type DescriptorField = {
   path: Array<string | number>;
@@ -61,82 +60,22 @@ type ParsedDescriptor = {
   [key: string]: unknown;
 };
 
-const DEFAULT_TEMPLATES: Record<string, string> = {
-  fund_escrow: 'Deposit {amount} into escrow',
-  release_funds: 'Release escrow funds via {release_signer}',
-  approve_milestone: 'Approve milestone #{milestone_index}',
-  dispute_escrow: 'Open a dispute on this escrow',
-  register: 'Register verified label for {wasm_hash}',
-  revoke: 'Revoke label attestation for {wasm_hash}',
-};
-
-const SAMPLE_PLACEHOLDER_VALUES: Record<string, string> = {
-  amount: '250 USDC',
-  in_amount: '250 USDC',
-  out_min: '248.5 XLM',
-  signer: 'GABC...7K2M',
-  curator: 'GDEF...9P4Q',
-  release_signer: 'GABC...7K2M',
-  approver: 'GABC...7K2M',
-  receiver: 'GXYZ...3M8N',
-  milestone_index: '1',
-  engagement_id: 'ESC-204',
-  wasm_hash: '3a9c01...7ff3d',
-  descriptor_sha256: '66c3ac...86eee44',
-  uri: 'https://.../label.json',
-};
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function getSafeFields(fn?: DescriptorFn): DescriptorField[] {
-  if (!fn || !Array.isArray(fn.fields)) return [];
-  return fn.fields.filter(
-    (field): field is DescriptorField =>
-      isPlainRecord(field) &&
-      Array.isArray(field.path) &&
-      field.path.every((seg) => typeof seg === 'string' || typeof seg === 'number'),
-  );
-}
-
-function defaultTemplateFor(fnName: string, fn?: DescriptorFn): string {
-  const intent = typeof fn?.intent === 'string' ? fn.intent.trim() : '';
-  if (intent) return intent;
-  if (DEFAULT_TEMPLATES[fnName]) return DEFAULT_TEMPLATES[fnName];
-  const fallbackIntent = fnName.replaceAll('_', ' ');
-  const firstParam = getSafeFields(fn)[0]?.path?.[0];
-  if (typeof firstParam === 'string') {
-    return `${fallbackIntent} ({${firstParam}})`;
-  }
-  return fallbackIntent;
-}
-
-function renderTemplatePreview(template: string, fn?: DescriptorFn): string {
-  const clean = template.trim();
-  const safeIntent = typeof fn?.intent === 'string' ? fn.intent : '';
-  if (!clean) return safeIntent || 'Plain-English preview appears here';
-  const safeFields = getSafeFields(fn);
-  return clean.replace(/\{([A-Za-z0-9_.-]+)\}/g, (_, key: string) => {
-    const lower = key.toLowerCase();
-    if (SAMPLE_PLACEHOLDER_VALUES[lower]) return SAMPLE_PLACEHOLDER_VALUES[lower];
-    const matchedField = safeFields.find(
-      (f) => String(f.path[f.path.length - 1] ?? '').toLowerCase() === lower,
-    );
-    if (matchedField?.format === 'amount') return '250 USDC';
-    if (lower.includes('amount')) return '250 USDC';
-    if (lower.includes('address') || lower.includes('signer') || lower.includes('user')) {
-      return 'GABC...7K2M';
-    }
-    const label = typeof matchedField?.label === 'string' ? matchedField.label : '';
-    return label ? `[${label}]` : `[${key}]`;
-  });
+function getSafeFields(fn?: DescriptorFn) {
+  if (!Array.isArray(fn?.fields)) return [];
+  return fn.fields.flatMap((field, idx) =>
+    isPlainRecord(field) && Array.isArray(field.path) &&
+      field.path.every(seg => typeof seg === 'string' || typeof seg === 'number')
+      ? [{ field: field as DescriptorField, idx }] : []);
 }
 
 function safeParseDescriptor(raw: string): ParsedDescriptor | null {
   try {
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (!isPlainRecord(parsed)) return null;
     return parsed as ParsedDescriptor;
   } catch {
     return null;
@@ -172,7 +111,11 @@ const CHECK_META = [
   },
 ] as const;
 
-export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initial: Entry }) {
+export function StudioWorkbench({ entries, initial, registries }: {
+  entries: Entry[];
+  initial: Entry;
+  registries: Partial<Record<'testnet' | 'mainnet', string>>;
+}) {
   const [json, setJson] = useState(initial.json);
   const [editorMode, setEditorMode] = useState<EditorMode>('simple');
   const [selectedFn, setSelectedFn] = useState<string>('');
@@ -180,6 +123,8 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
     initial.file === 'trustless-work-escrow.json' ? TRUSTLESS_WORK_TESTNET_ESCROW_ID : '',
   );
   const [network, setNetwork] = useState<'testnet' | 'mainnet'>('testnet');
+  const [localSample, setLocalSample] = useState(initial.file === 'pane-registry.json');
+  const [revision, refreshValidation] = useState(0);
   const [uri, setUri] = useState('');
   const [statusNotice, setStatusNotice] = useState<{
     tone: 'good' | 'warn';
@@ -208,7 +153,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
   const parsedDoc = useMemo(() => safeParseDescriptor(json), [json]);
   const safeFunctions = useMemo(() => {
     if (!parsedDoc || !isPlainRecord(parsedDoc.functions)) return {};
-    const out: Record<string, DescriptorFn> = {};
+    const out: Record<string, DescriptorFn> = Object.create(null);
     for (const [k, v] of Object.entries(parsedDoc.functions)) {
       if (isPlainRecord(v)) {
         out[k] = v as DescriptorFn;
@@ -225,8 +170,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
     parsedDoc && isPlainRecord(parsedDoc.x_pane_meta) && typeof parsedDoc.x_pane_meta.name === 'string'
       ? parsedDoc.x_pane_meta.name
       : '';
-  const templateValue = defaultTemplateFor(activeFnName, activeFn);
-  const livePreviewSentence = renderTemplatePreview(templateValue, activeFn);
+  const livePreviewSentence = typeof activeFn?.intent === 'string' ? activeFn.intent : '';
 
   const activeEntryFile = entries.find((e) => e.json === json)?.file;
   const escrowEntry = entries.find((e) => e.file === 'trustless-work-escrow.json');
@@ -243,10 +187,10 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
 
   function clearRemote() {
     setStatusNotice(null);
-    if (remote) {
-      setRemote(undefined);
-      setReport(undefined);
-    }
+    setRemote(undefined);
+    setReport(undefined);
+    setLocalSample(false);
+    refreshValidation(n => n + 1);
   }
 
   useEffect(() => {
@@ -254,7 +198,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
     setFailed(false);
     const timer = setTimeout(
       () =>
-        validate(json, remote)
+        validate(json, remote, localSample && network === 'testnet' && id === '')
           .then((r) => {
             if (active) setReport(r);
           })
@@ -267,15 +211,14 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
       active = false;
       clearTimeout(timer);
     };
-  }, [json, remote]);
+  }, [json, remote, network, id, localSample, revision]);
 
   function updateDescriptor(mutator: (draft: ParsedDescriptor) => void) {
     const base = safeParseDescriptor(json);
     if (!base) return;
-    const draft = JSON.parse(JSON.stringify(base)) as ParsedDescriptor;
-    mutator(draft);
+    mutator(base);
     setReport(undefined);
-    setJson(`${JSON.stringify(draft, null, 2)}\n`);
+    setJson(`${JSON.stringify(base, null, 2)}\n`);
   }
 
   async function lookup(targetId = id, targetNetwork = network, labelName?: string) {
@@ -288,10 +231,11 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
         '/api/contract/' + encodeURIComponent(trimmed) + '?network=' + targetNetwork,
       );
       const data = await res.json();
-      if (res.ok && data.spec) {
-        const fnCount = Array.isArray(data.spec.functions)
-          ? data.spec.functions.length
-          : Object.keys(data.spec.functions ?? {}).length;
+      if (res.ok && (data.id !== trimmed || data.network !== targetNetwork)) {
+        throw new Error('Lookup returned a different contract or network.');
+      }
+      if (res.ok && Array.isArray(data.spec?.functions)) {
+        const fnCount = data.spec.functions.length;
         setReport(undefined);
         setRemote({ spec: data.spec, wasmHash: data.wasmHash });
         setStatusNotice({
@@ -343,8 +287,8 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
 
   function loadSampleRegistry() {
     if (!registryEntry) return;
-    setRemote(undefined);
-    setReport(undefined);
+    clearRemote();
+    setLocalSample(true);
     setNetwork('testnet');
     setId('');
     setJson(registryEntry.json);
@@ -357,8 +301,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
   }
 
   function loadOtherSample(entry: Entry) {
-    setRemote(undefined);
-    setReport(undefined);
+    clearRemote();
     setId('');
     setJson(entry.json);
     setSelectedFn('');
@@ -381,13 +324,15 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
     URL.revokeObjectURL(url);
   }
 
-  const registryFlag = network === 'testnet' ? PANE_TESTNET_REGISTRY_ID : '"$PANE_REGISTRY"';
+  const registryFlag = registries[network];
+  const uriLength = new TextEncoder().encode(uri).length;
+  const validUri = uri.trim().length > 0 && uriLength <= 256 && !uri.includes('\0');
   const base = `stellar contract invoke --network ${network} --id ${registryFlag} --source "$IDENTITY" -- `;
   const args = ` --curator "$CURATOR" --wasm_hash ${report?.wasmHash ?? '<wasm_hash>'}`;
-  const ready = Boolean(report?.wasmHash && report.source && !report.issues.length);
+  const ready = Boolean(registryFlag && !checking && !failed && report?.wasmHash && report.source && !report.issues.length);
   const quoted = `'${uri.replaceAll("'", "'\\''")}'`;
 
-  const registerCmd = `${base}register${args} --descriptor_sha256 ${report?.hash ?? '<sha256>'} --uri ${uri ? quoted : '"$URI"'}`;
+  const registerCmd = `${base}register${args} --descriptor_sha256 ${report?.hash ?? '<sha256>'} --uri ${quoted}`;
   const revokeCmd = `${base}revoke${args}`;
 
   return (
@@ -401,16 +346,16 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
           </p>
         </div>
 
-        <a
+        {registryFlag ? <a
           className="testnet-pill"
-          href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
+          href={stellarExpertContractUrl(registryFlag, network)}
           target="_blank"
           rel="noreferrer"
         >
           <span className="status-dot" aria-hidden="true" />
-          <span>Registry · {shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
+          <span>Registry · {shortContractId(registryFlag)}</span>
           <ExternalLink className="icon-xs" aria-hidden="true" />
-        </a>
+        </a> : <span>Registry unavailable for this network</span>}
       </div>
 
       <div className="step-stack">
@@ -629,7 +574,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                       <span className="form-label">Wallet headline source</span>
                       <p className="text-[14px] text-[var(--muted)] pt-2">
                         Derived directly from <code className="mono">functions.{activeFnName}.intent</code>{' '}
-                        and the shown parameter labels below.
+                        as literal text. The wallet shows parameter values separately.
                       </p>
                     </div>
                   </div>
@@ -639,7 +584,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                   <div className="wallet-preview-well" aria-live="polite">
                     <span className="wallet-preview-label">
                       <Eye className="icon-xs" aria-hidden="true" />
-                      <span>Live wallet preview</span>
+                      <span>Wallet headline</span>
                     </span>
                     <div className="wallet-preview-main">
                       <strong className="wallet-preview-sentence">{livePreviewSentence}</strong>
@@ -655,7 +600,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                   <div className="field-labels-box">
                     <span className="form-label mb-2 block">Shown parameter labels</span>
                     <div className="field-labels-grid">
-                      {activeFields.map((field, idx) => (
+                      {activeFields.map(({ field, idx }) => (
                         <label key={`${activeFnName}-${idx}`} className="field-label-item">
                           <code className="mono text-sm text-[var(--muted)]">
                             {field.path.join('.')}
@@ -730,7 +675,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                 const issues = report?.issues.filter((i) => i.layer === check.layer) ?? [];
                 const blocked = report?.issues.some((i) => i.layer < check.layer) ?? false;
                 const waiting = !report || blocked || (check.layer === 3 && !report.source);
-                const passed = Boolean(report) && !issues.length && !waiting;
+                const passed = !issues.length && !waiting;
                 const stateClass = issues.length
                   ? 'check-item-bad'
                   : passed
@@ -806,7 +751,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
               <span className="step-number">3</span>
               <div>
                 <h2>Publish on {network === 'testnet' ? 'Testnet' : 'Mainnet'}</h2>
-                <p>Follow these three steps to register your verified label on-chain.</p>
+                <p>Review the target and descriptor before registering a label.</p>
               </div>
             </div>
 
@@ -842,7 +787,7 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                 <span className="publish-item-title block mb-2">
                   3. Run this command in your terminal
                 </span>
-                {ready ? (
+                {ready && validUri ? (
                   <Terminal
                     title={`register · ${network}`}
                     copyValue={registerCmd}
@@ -855,8 +800,8 @@ export function StudioWorkbench({ entries, initial }: { entries: Entry[]; initia
                     <span className="studio-inline-status-main">
                       <Clock className="icon-sm" aria-hidden="true" />
                       <span>
-                        Pass all 3 checks in Step 2 (including choosing a contract in Step 1) to
-                        generate your ready-to-run command.
+                        {ready ? 'Enter a nonempty URI of at most 256 UTF-8 bytes.' :
+                          'Choose a configured registry and pass all three descriptor checks.'}
                       </span>
                     </span>
                   </div>

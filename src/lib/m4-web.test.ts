@@ -34,7 +34,7 @@ import {
   stellarExpertContractUrl,
 } from './display';
 import { registry } from './registry-fs';
-import { DEFAULT_SAMPLE_RAW_XDR } from '../components/LandingPage';
+import { landingSample } from './demos';
 
 describe('M4 preview wire codec & /api/preview', () => {
   beforeEach(() => {
@@ -213,6 +213,10 @@ describe('B-053: getTrustedCurators fail-closed & mainnet isolation', () => {
     // Network-scoped mainnet curator works independently and fails closed when invalid
     process.env.PANE_MAINNET_TRUSTED_CURATORS = 'bad-mainnet-key';
     expect(getTrustedCurators('mainnet')).toEqual([]);
+    process.env.PANE_MAINNET_TRUSTED_CURATORS = `${validKey},bad`;
+    process.env.PANE_TESTNET_TRUSTED_CURATORS = `bad,${validKey}`;
+    expect(getTrustedCurators('mainnet')).toEqual([]);
+    expect(getTrustedCurators('testnet')).toEqual([]);
     process.env.PANE_MAINNET_TRUSTED_CURATORS = validKey;
     expect(getTrustedCurators('mainnet')).toEqual([validKey]);
   });
@@ -240,6 +244,9 @@ describe('B-036: validate() Server Action runtime input guards', () => {
       spec: { functions: 'nope' } as unknown as { functions: [] },
     });
     expect(badRemoteSpec.issues[0]?.code).toBe('INVALID_REMOTE_SPEC');
+    const nested = await validate('{}', { wasmHash: 'ab'.repeat(32),
+      spec: { functions: [{ name: 'f', inputs: [{ name: 'x', type: { kind: 'vec' } as never }] }] } });
+    expect(nested.issues[0]?.code).toBe('INVALID_REMOTE_SPEC');
   });
 });
 
@@ -353,8 +360,9 @@ describe('B-068, B-077, B-010, and 8-descriptor catalog summaries', () => {
     expect(smallInf.magnitudeLabel).toBeUndefined();
 
     const negHuge = formatReflectorUsdDisplay('-17011860407795035084058214733738.74');
-    expect(negHuge.isUnlimited).toBe(true);
-    expect(negHuge.magnitudeLabel).toBe('< -$10³⁰');
+    expect(negHuge.isUnlimited).toBe(false);
+    expect(negHuge.headline).not.toContain('Unlimited');
+    expect(negHuge.magnitudeLabel).toBe('≤ -$10³⁰');
     expect(negHuge.exactFormatted.startsWith('-$')).toBe(true);
   });
 
@@ -378,9 +386,24 @@ describe('B-068, B-077, B-010, and 8-descriptor catalog summaries', () => {
   });
 
   it('uses a valid decodable Stellar TransactionEnvelope XDR in LandingPage (B-010)', () => {
-    const decoded = decodeXdr(DEFAULT_SAMPLE_RAW_XDR);
+    const sample = landingSample();
+    expect(sample.xdr).toBe(demos[0]);
+    const decoded = decodeXdr(sample.xdr);
+    expect(sample.contractId).toBe(decoded.operations[0]!.contractId);
+    expect(sample.wasmHash).toBe(localHash);
+    expect(sample.descriptorHash).toBe(registry().find(e => e.file === 'pane-registry.json')!.descriptor_sha256);
+    expect(sample.fee).toBe('1000');
     expect(decoded.kind).toBe('TX_V1');
     expect(decoded.operations).toHaveLength(1);
     expect(decoded.operations[0]!.functionName).toBe('register');
   });
+});
+
+it('round trips tag-shaped extensions and own prototype keys alongside actual bigints', () => {
+  const metadata = JSON.parse('{"__proto__":{"a":1},"x":{"__paneBigInt":"44"},"y":{"__paneRecord":[]}}');
+  const result = parsePanePreview<{ metadata: typeof metadata; delta: bigint }>(
+    stringifyPanePreview({ metadata, delta: 42n }));
+  expect(result.metadata).toEqual(metadata);
+  expect(Object.getPrototypeOf(result.metadata)).toBe(Object.prototype);
+  expect(result.delta).toBe(42n);
 });

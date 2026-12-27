@@ -89,8 +89,8 @@ export function formatProvenanceStatus(status: string): ProvenanceBadgeMeta {
 export function formatPlainProvenanceStatus(status: string): ProvenanceBadgeMeta {
   if (status === 'verified_testnet_live_lookup') {
     return {
-      label: 'Verified on Testnet',
-      description: 'Matches the live contract code currently deployed on Stellar Testnet.',
+      label: 'Testnet lookup recorded',
+      description: 'The recorded Testnet lookup matched this hash at the time of inspection.',
       tone: 'good',
     };
   }
@@ -215,10 +215,12 @@ export function formatReflectorUsdDisplay(
 
   if (isHuge) {
     const exp = digitCount >= 31 ? 30 : Math.max(15, digitCount - 1);
-    const magnitudeLabel = negative ? `< -$10${toSuperscript(exp)}` : `> $10${toSuperscript(exp)}`;
+    const magnitudeLabel = negative ? `≤ -$10${toSuperscript(exp)}` : `≥ $10${toSuperscript(exp)}`;
     return {
-      isUnlimited: true,
-      headline: `${unlimitedLabel} (${magnitudeLabel} · ${estimateLabel})`,
+      isUnlimited: Boolean(options?.isInfiniteAllowance),
+      headline: options?.isInfiniteAllowance
+        ? `${unlimitedLabel} (${magnitudeLabel} · ${estimateLabel})`
+        : `${magnitudeLabel} · ${estimateLabel}`,
       exactFormatted,
       magnitudeLabel,
     };

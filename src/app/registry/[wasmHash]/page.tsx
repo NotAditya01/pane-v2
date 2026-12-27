@@ -24,7 +24,7 @@ export default async function ContractDetailPage({
 
   const provenance = formatPlainProvenanceStatus(entry.status);
   const summary = getContractPlainSummary(entry.file);
-  const previewHref = entry.file === 'pane-registry.json' ? '/preview?demo=0' : '/preview';
+  const previewHref = entry.file === 'pane-registry.json' ? '/preview?demo=0' : null;
 
   const snippet = `import { buildPreview } from "@pane/core";
 import { PaneCard } from "@pane/react";
@@ -47,23 +47,29 @@ const preview = await buildPreview({
     <div className="page-wrap">
       <Link className="back-link" href="/registry">
         <ArrowLeft className="icon-xs" aria-hidden="true" />
-        <span>Back to verified contracts</span>
+        <span>Back to contract catalog</span>
       </Link>
 
       <div className="page-header">
         <div>
           <h1>{entry.name}</h1>
           <p>{summary}</p>
+          {entry.file === 'defindex-vault.json' && <p role="alert">
+            Reference only. Deposit and withdrawal amounts need independent underlying asset resolution.
+            The vault address identifies shares and cannot establish the underlying token.
+          </p>}
+          {['aquarius-amm-front.json', 'aquarius-amm-router.json', 'trustless-work-escrow.json'].includes(entry.file) &&
+            <p>Historical example. Untagged amounts cannot authorize simulated spending.</p>}
           <div className="mt-3">
             <Status entry={entry} />
           </div>
         </div>
 
         <div className="controls-group">
-          <Link className="secondary" href={previewHref}>
+          {previewHref && <Link className="secondary" href={previewHref}>
             <Eye className="icon-sm" aria-hidden="true" />
             <span>Try in preview</span>
-          </Link>
+          </Link>}
           <Link className="primary" href={`/studio?hash=${entry.wasmHash}`}>
             <Braces className="icon-sm" aria-hidden="true" />
             <span>Open in builder</span>
@@ -123,7 +129,7 @@ const preview = await buildPreview({
           <DisclosureContent>
             <div className="line mb-2">
               <span className="text-[14px] text-[var(--muted)]">
-                Exact UTF-8 descriptor bytes hashed on-chain
+                SHA-256 of the catalog file’s exact UTF-8 bytes
               </span>
               <CopyButton value={entry.json} label="Copy raw label JSON" />
             </div>

@@ -87,3 +87,9 @@ npm run build
 ```
 
 The root typecheck covers the app. Each package also has a `typecheck` script. The root production build rebuilds core and React before Next.js. Build `pane-check` separately for CLI smoke tests and [descriptor CI](.github/workflows/pane-check.yml). With Rust and Cargo installed, `cargo test` runs the [registry contract](contracts/pane-registry) tests.
+
+## Historical descriptor limits
+
+The two Aquarius descriptors and Trustless Work escrow retain their original digests. Untagged amounts cannot authorize spending. Before issuing a successor, check the actual interface and distinguish debits (`spend`) from output minima (`output`). The DeFindex vault example uses the vault address for underlying amounts. Treat it as reference material only. Resolve underlying assets independently and reserve `self` for shares before using a new version. Any revised bytes require separate curator review and fresh attestations.
+
+Plain view compares descriptor bytes with direct curator lookups. It does not follow key rotation or establish quorum. Use the v2 preview for the rotation-aware result and check every call for raw fallback.

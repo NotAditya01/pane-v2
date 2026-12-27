@@ -1,6 +1,5 @@
-import { contract, rpc, StrKey, Networks, xdr, Address } from '@stellar/stellar-sdk';
-import { createHash } from 'node:crypto';
-import { createSorobanAttestationProvider, parseSep48Entries } from './pane-core';
+import { contract, StrKey, Networks } from '@stellar/stellar-sdk';
+import { createSorobanAttestationProvider, parseSep48Entries, resolveContractExecutable, fetchContractCode } from './pane-core';
 import { DEFAULT_TESTNET_PANE_REGISTRY_ID } from './testnet-registry';
 
 export { DEFAULT_TESTNET_PANE_REGISTRY_ID };
@@ -49,7 +48,7 @@ export function getPaneRegistryContractId(network: Network): string | undefined 
   return mainnetId && StrKey.isValidContract(mainnetId) ? mainnetId : undefined;
 }
 
-export function getTrustedCurators(network: Network): string[] {
+export function getTrustedCurators(network: Network, rejectInvalid = false): string[] {
   const raw =
     network === 'mainnet'
       ? process.env.PANE_MAINNET_TRUSTED_CURATORS
@@ -60,10 +59,12 @@ export function getTrustedCurators(network: Network): string[] {
   if (raw === undefined || raw.trim() === '') {
     return network === 'testnet' ? [DEFAULT_TESTNET_TRUSTED_CURATOR] : [];
   }
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => StrKey.isValidEd25519PublicKey(s) || StrKey.isValidContract(s));
+  const curators = raw.split(',').map(s => s.trim()).filter(Boolean);
+  if (!curators.every(s => StrKey.isValidEd25519PublicKey(s) || StrKey.isValidContract(s))) {
+    if (rejectInvalid) throw new Error('Invalid trusted curator configuration.');
+    return [];
+  }
+  return [...new Set(curators)];
 }
 
 export async function getLatestLedger(
@@ -95,7 +96,7 @@ export async function getLatestLedger(
 
 export function getLiveAttestationConfig(network: Network, skipCache: boolean) {
   const contractId = getPaneRegistryContractId(network);
-  const trustedCurators = getTrustedCurators(network);
+  const trustedCurators = getTrustedCurators(network, true);
   if (!contractId || trustedCurators.length === 0) return undefined;
   const { url, passphrase } = networks[network];
   return {
@@ -111,34 +112,17 @@ export function getLiveAttestationConfig(network: Network, skipCache: boolean) {
 }
 
 export async function lookup(id: string, network: Network) {
-  const server = new rpc.Server(networks[network].url, { timeout: 6000 });
+  const { url: rpcUrl, passphrase: networkPassphrase } = networks[network];
   let wasmHash = id.toLowerCase();
   if (StrKey.isValidContract(id)) {
-    const key = xdr.LedgerKey.contractData(
-      new xdr.LedgerKeyContractData({
-        contract: Address.fromString(id).toScAddress(),
-        key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent,
-      }),
-    );
-    const instance = (await server.getLedgerEntries(key)).entries[0];
-    if (!instance || instance.val.type !== 'contractData') return null;
-    const val = instance.val.contractData.val;
-    if (val.type !== 'scvContractInstance') return null;
-    const executable = val.instance.executable;
-    if (executable.type === 'contractExecutableStellarAsset')
+    const resolved = await resolveContractExecutable({ contractId: id, rpcUrl, networkPassphrase });
+    if (resolved.kind === 'stellar_asset') {
       return { id, network, sep48: 'Native SAC', wasmHash: null, spec: null };
-    if (executable.type !== 'contractExecutableWasm') return null;
-    wasmHash = Buffer.from(executable.wasmHash.toBytes()).toString('hex');
+    }
+    if (!resolved.effectiveWasmHash) return null;
+    wasmHash = resolved.effectiveWasmHash;
   }
-  const codeKey = xdr.LedgerKey.contractCode(
-    new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHash, 'hex') }),
-  );
-  const entry = (await server.getLedgerEntries(codeKey)).entries[0];
-  if (!entry || entry.val.type !== 'contractCode') return null;
-  const bytes = entry.val.contractCode.code;
-  if (createHash('sha256').update(bytes).digest('hex') !== wasmHash)
-    throw Error('Unexpected Wasm bytes');
+  const { wasmBytes: bytes } = await fetchContractCode({ wasmHash, rpcUrl, networkPassphrase });
   let spec = null;
   try {
     spec = parseSep48Entries(contract.Spec.fromWasm(bytes).entries);

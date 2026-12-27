@@ -55,7 +55,7 @@ async function resolveContracts(
   return {
     contractWasmHashes: hashes,
     sep48Specs: specs,
-    descriptors: descriptor ? [descriptor] : registry().map((e) => e.json),
+    descriptors: descriptor ? [descriptor] : registry().filter(e => e.file !== 'defindex-vault.json').map(e => e.json),
     attestation: getLiveAttestationConfig(network, skipCache),
   };
 }

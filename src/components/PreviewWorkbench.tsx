@@ -29,7 +29,6 @@ import {
   type RiskFlag,
 } from '../lib/pane-core';
 import {
-  PANE_TESTNET_REGISTRY_ID,
   formatReflectorUsdDisplay,
   formatRiskFlagPlain,
   shortContractId,
@@ -55,12 +54,12 @@ const viewModeOptions: readonly SegmentedOption<ViewMode>[] = [
   { id: 'plain', label: 'Plain-English view' },
   { id: 'v2', label: 'v2 Clear-Signing Card' },
 ];
-const viewModeOrder: readonly ViewMode[] = ['plain', 'v2'];
+const viewModeOrder = viewModeOptions.map(option => option.id);
 
 const presets = [
   ['Verified contract call', 'Active, verified label', 'good'],
   ['Unlimited token access', 'Flags open-ended USDC spending', 'warn'],
-  ['Hidden extra action', 'Catches a sneaky nested call', 'warn'],
+  ['Authorization mismatch', 'The authorized curator differs from the call', 'warn'],
   ['Revoked label demo', 'Simulates pulling a label live', 'bad'],
 ] as const;
 
@@ -296,13 +295,11 @@ export function PreviewWorkbench({
     ? result.invocations
     : result?.authEntries.map((e) => e.root.invocation);
 
+  const skipped = result?.raw.skippedOperations ?? [];
+  const partial = skipped.length > 0 || calls?.some(call => call.mode !== 'described');
   const verdictTone: 'good' | 'warn' | 'bad' | 'neutral' = isRevokedOrMismatch
     ? 'bad'
-    : hasInfiniteAllowance || hasAuthMismatch
-      ? 'warn'
-      : result?.trust?.state === 'TRUSTED_ATTESTATION'
-        ? 'good'
-        : 'neutral';
+    : hasInfiniteAllowance || hasAuthMismatch || partial ? 'warn' : 'neutral';
 
   const verdictLabel = isRevoked
     ? t('Label revoked')
@@ -398,14 +395,6 @@ export function PreviewWorkbench({
                       <strong>{t('Sample transaction')}</strong> ·{' '}
                       {t('Simulated demo fixture (mocked registry state)')}
                     </span>
-                    <a
-                      href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
-                      <ExternalLink className="icon-xs" aria-hidden="true" />
-                    </a>
                   </div>
                 )}
 
@@ -525,37 +514,38 @@ export function PreviewWorkbench({
               <SegmentedPanel activeKey={lang} order={languages}>
                 <div className={`verdict-banner tone-${verdictTone}`}>
                   <span className="verdict-banner-left">
-                    {verdictTone === 'good' && <ShieldCheck className="icon-md" aria-hidden="true" />}
                     {verdictTone === 'warn' && <TriangleAlert className="icon-md" aria-hidden="true" />}
                     {verdictTone === 'bad' && <ShieldAlert className="icon-md" aria-hidden="true" />}
                     {verdictTone === 'neutral' && <CodeXml className="icon-md" aria-hidden="true" />}
                     <span>{verdictLabel}</span>
                   </span>
 
-                  {result && !!calls?.length && (
+                  {result && !!calls?.length && (!partial || isRevokedOrMismatch) && (
                     <TrustBadge
                       state={result.trust?.state}
-                      sac={calls.every((c) => c.isSacBuiltIn)}
+                      sac={!isRevokedOrMismatch && calls.every((c) => c.isSacBuiltIn)}
                       translate={t}
                     />
                   )}
                 </div>
 
                 <div className="panel-section">
+                  {partial && <p role="alert">Partial description. Review the raw operations and authorizations.</p>}
+                  {skipped.map(op => <div key={op.operationIndex} className="risk-notice tone-warn">
+                    <strong>Unsupported operation #{op.operationIndex} · {op.kind}</strong>
+                    <p>{op.reason}</p>
+                    {op.authEntries?.map((entry, i) => <div key={i}>
+                      {entry.credentialsKind} · {entry.authorizer ?? 'Unknown authorizer'} · {entry.signatureExpirationLedger}
+                      <pre className="whitespace-pre-wrap break-all">{JSON.stringify(entry.rootInvocation, (key, value) =>
+                        key === 'scVal' ? undefined : value, 2)}</pre>
+                    </div>)}
+                  </div>)}
                   {selected >= 0 && (
                     <div className="fixture-strip">
                       <span>
                         <strong>{t('Sample transaction')}</strong> ·{' '}
                         {t('Simulated demo fixture (mocked registry state)')}
                       </span>
-                      <a
-                        href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
-                        <ExternalLink className="icon-xs" aria-hidden="true" />
-                      </a>
                     </div>
                   )}
 

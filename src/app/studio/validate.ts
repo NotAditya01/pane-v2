@@ -9,21 +9,35 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isValidSep48Spec(spec: unknown): spec is Sep48Spec {
-  if (!isPlainObject(spec)) return false;
-  if (!Array.isArray(spec.functions)) return false;
-  for (const fn of spec.functions) {
-    if (!isPlainObject(fn) || typeof fn.name !== 'string' || !Array.isArray(fn.inputs)) {
-      return false;
-    }
+function validType(type: unknown, depth = 0): boolean {
+  if (depth > 64 || !isPlainObject(type) || typeof type.kind !== 'string') return false;
+  const nested = (t: unknown) => validType(t, depth + 1);
+  switch (type.kind) {
+    case 'bytes_n': return Number.isSafeInteger(type.n) && Number(type.n) >= 0;
+    case 'udt': return typeof type.name === 'string';
+    case 'option': return nested(type.valueType);
+    case 'result': return nested(type.okType) && nested(type.errorType);
+    case 'vec': return nested(type.elementType);
+    case 'map': return nested(type.keyType) && nested(type.valueType);
+    case 'tuple': return Array.isArray(type.valueTypes) && type.valueTypes.every(nested);
+    default: return /^(val|bool|void|error|[ui](32|64|128|256)|timepoint|duration|bytes|string|symbol|address|muxed_address)$/.test(type.kind);
   }
-  if (spec.structs !== undefined && !isPlainObject(spec.structs)) {
-    return false;
-  }
-  return true;
 }
 
-export async function validate(json: string, remote?: { wasmHash: string; spec: Sep48Spec }) {
+function validMembers(members: unknown) {
+  return Array.isArray(members) && members.every(m =>
+    isPlainObject(m) && typeof m.name === 'string' && validType(m.type));
+}
+
+function isValidSep48Spec(spec: unknown): spec is Sep48Spec {
+  return isPlainObject(spec) && Array.isArray(spec.functions) &&
+    spec.functions.every(fn => isPlainObject(fn) && typeof fn.name === 'string' && validMembers(fn.inputs)) &&
+    (spec.structs === undefined || (isPlainObject(spec.structs) &&
+      Object.entries(spec.structs).every(([name, struct]) =>
+        isPlainObject(struct) && struct.name === name && validMembers(struct.fields))));
+}
+
+export async function validate(json: string, remote?: { wasmHash: string; spec: Sep48Spec }, localSample = false) {
   if (typeof json !== 'string' || json.length > MAX_DESCRIPTOR_LENGTH) {
     const issues: ValidationIssue[] = [
       {
@@ -66,7 +80,7 @@ export async function validate(json: string, remote?: { wasmHash: string; spec: 
   const baseResult = validateDescriptor(json);
   const hashes = baseResult.document?.wasm_hashes;
   const hash = (remote?.wasmHash ?? localHash).toLowerCase();
-  const bound = hashes?.some((h) => h.toLowerCase() === hash) ?? false;
+  const bound = Boolean((remote || localSample === true) && hashes?.some(h => h.toLowerCase() === hash));
   const issues = bound
     ? [...validateDescriptor(json, remote?.spec ?? localSpec).issues]
     : [...baseResult.issues];

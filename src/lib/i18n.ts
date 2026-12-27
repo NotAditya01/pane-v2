@@ -15,10 +15,10 @@ const translations: Record<string, [string, string]> = {
     'Detecta gasto abierto de USDC',
     'Sınırsız USDC harcamasını işaretler',
   ],
-  'Hidden extra action': ['Acción oculta adicional', 'Gizli ek işlem'],
-  'Catches a sneaky nested call': [
-    'Detecta una llamada anidada oculta',
-    'Gizli bir iç çağrıyı yakalar',
+  'Authorization mismatch': ['Autorización diferente', 'Yetkilendirme uyuşmazlığı'],
+  'The authorized curator differs from the call': [
+    'El curador autorizado difiere del indicado en la llamada',
+    'Yetkilendirilen küratör çağrıdakinden farklı',
   ],
   'Revoked label demo': ['Demo de etiqueta revocada', 'İptal edilmiş etiket demosu'],
   'Simulates pulling a label live': [
@@ -48,7 +48,7 @@ const translations: Record<string, [string, string]> = {
     'Doğrulanmış açıklama mevcut değil',
   ],
   'Built-in Stellar token': ['Token nativo de Stellar', 'Yerleşik Stellar tokeni'],
-  'Verified label': ['Etiqueta verificada', 'Doğrulanmış etiket'],
+  'Descriptor digest matched · rotation unchecked': ['Hash coincidente · rotación sin comprobar', 'Özet eşleşti · anahtar değişimi kontrol edilmedi'],
   'Label revoked': ['Etiqueta revocada', 'Etiket iptal edildi'],
   'Label hash mismatch': ['La etiqueta no coincide', 'Etiket özeti uyuşmuyor'],
   'Unverified curator': ['Curador no verificado', 'Doğrulanmamış küratör'],

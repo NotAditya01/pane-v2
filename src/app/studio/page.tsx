@@ -1,3 +1,5 @@
+import { getPaneRegistryContractId } from '../../lib/contracts';
+export const dynamic = 'force-dynamic';
 import { StudioWorkbench } from '../../components/StudioWorkbench';
 import { registry } from '../../lib/registry-fs';
 
@@ -13,6 +15,7 @@ export default async function Studio({
   return (
     <StudioWorkbench
       entries={entries}
+      registries={{ testnet: getPaneRegistryContractId('testnet'), mainnet: getPaneRegistryContractId('mainnet') }}
       initial={
         (normalizedHash
           ? entries.find((e) => e.wasmHash.toLowerCase() === normalizedHash)

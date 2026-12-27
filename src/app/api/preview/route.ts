@@ -45,7 +45,9 @@ async function resolveRegistryManifest(
     });
     if (!resolved.effectiveWasmHash) return undefined;
     const target = resolved.effectiveWasmHash.toLowerCase();
-    return registry().find((entry) => entry.wasmHash.toLowerCase() === target)?.json;
+    // The historical vault template cannot bind the underlying tokens from call data.
+    return registry().find(entry => entry.file !== 'defindex-vault.json' &&
+      entry.wasmHash.toLowerCase() === target)?.json;
   } catch {
     return undefined;
   }
@@ -107,7 +109,12 @@ export async function POST(req: Request) {
         : resolveRegistryManifest(tx, network, url, passphrase),
     ]);
 
-    const curators = getTrustedCurators(network);
+    let curators;
+    try {
+      curators = getTrustedCurators(network, true);
+    } catch {
+      return Response.json({ error: 'Invalid trusted curator configuration.' }, { status: 500 });
+    }
     const registryContractId = getPaneRegistryContractId(network);
 
     const preview = await buildPreview({

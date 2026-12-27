@@ -1,5 +1,6 @@
 import type { PanePreview } from '@pane/core';
 
+const ESCAPED_RECORD = '__paneRecord';
 const BIGINT_TAG = '__paneBigInt';
 const BIGINT_RE = /^-?\d+$/;
 
@@ -18,11 +19,12 @@ function reviveValue(value: unknown): unknown {
     return value.map(reviveValue);
   }
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = reviveValue(v);
-    }
-    return out;
+    const record = value as Record<string, unknown>;
+    const escaped = record[ESCAPED_RECORD];
+    const pairs = Object.keys(record).length === 1 && Array.isArray(escaped) &&
+      escaped.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string')
+      ? escaped : Object.entries(record);
+    return Object.fromEntries(pairs.map(([key, item]) => [key, reviveValue(item)]));
   }
   return value;
 }
@@ -38,6 +40,10 @@ export function stringifyPanePreview<T = PanePreview>(payload: T): string {
       if (typeof orig?.toXdr === 'function') {
         return orig.toXdr('base64');
       }
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value) &&
+        (isTaggedBigInt(value) || Object.prototype.hasOwnProperty.call(value, ESCAPED_RECORD))) {
+      return { [ESCAPED_RECORD]: Object.entries(value) };
     }
     if (typeof value === 'bigint') {
       return { [BIGINT_TAG]: value.toString(10) };
@@ -58,5 +64,5 @@ export function revivePanePreview<T = PanePreview>(data: unknown): T {
  * with native `bigint` values intact (required by `<PaneCard />` delta checks).
  */
 export function parsePanePreview<T = PanePreview>(json: string): T {
-  return JSON.parse(json, (_key, value) => (isTaggedBigInt(value) ? BigInt(value[BIGINT_TAG]) : value)) as T;
+  return revivePanePreview<T>(JSON.parse(json));
 }

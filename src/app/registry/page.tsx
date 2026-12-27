@@ -14,9 +14,9 @@ export default function RegistryPage() {
     <div className="page-wrap">
       <div className="page-header">
         <div>
-          <h1>Verified contracts</h1>
+          <h1>Contract catalog</h1>
           <p>
-            Contracts with plain-English transaction labels verified against their deployed code.
+            Browse example descriptors and check the source of each code hash. Catalog inclusion does not establish live trust.
           </p>
         </div>
 
