@@ -69,6 +69,14 @@ describe('pane-check CLI', () => {
     }
   });
 
+  it('does not redirect a filename with leading whitespace to a different descriptor', async () => {
+    await writeFile(path.join(tmpDir, 'test.json'), 'other');
+    await writeFile(path.join(tmpDir, ' test.json'), 'requested');
+    const result = await runCli(['hash', '--', ' test.json'], { cwd: tmpDir });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(sha256Utf8Hex('requested'));
+  });
+
   it('rejects malformed UTF-8 and hashes a BOM as original bytes', async () => {
     const file = path.join(tmpDir, 'a b.json');
     await writeFile(file, Buffer.from([0xff]));

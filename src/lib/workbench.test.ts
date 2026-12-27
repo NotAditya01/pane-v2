@@ -155,14 +155,24 @@ it('decodes Soroban attestation ScVals and passes skipCache through live config'
   expect(cfgSkip?.trustedCurators).toEqual([DEFAULT_TESTNET_TRUSTED_CURATOR]);
 });
 
+it('rejects a configured RPC serving the wrong network before looking up Wasm', async () => {
+  const { GET } = await import('../app/api/contract/[id]/route');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ result: { passphrase: 'other network' } }));
+  const resp = await GET(new Request('http://localhost/?network=testnet'), { params: Promise.resolve({ id: localHash }) });
+  expect(resp.status).toBe(503);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it('requires a fresh network lookup even for a known SAC and treats missing entries as absent', async () => {
   const { GET } = await import('../app/api/contract/[id]/route');
   const { Asset } = await import('@stellar/stellar-sdk');
   const id = Asset.native().contractId(Networks.TESTNET);
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ result: { latestLedger: 77, entries: [] } }));
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(Response.json({ result: { passphrase: Networks.TESTNET } }))
+    .mockResolvedValueOnce(Response.json({ result: { latestLedger: 77, entries: [] } }));
   const resp = await GET(new Request('http://localhost/?network=testnet'), { params: Promise.resolve({ id }) });
   expect(resp.status).toBe(404);
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it('rejects unsupported networks and malformed parameters before RPC', async () => {

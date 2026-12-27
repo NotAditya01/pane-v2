@@ -334,7 +334,7 @@ export function formatHelpText(command?: CommandName): string {
         '  --rpc-url <url>              Custom Soroban RPC endpoint URL',
         '  --curator <G...>             Curator Ed25519 public key (repeatable)',
         '  --quorum <n>                 Required curator attestation threshold (>= 1)',
-        '  --registry <C...>            Pane attestation registry contract ID (or PANE_REGISTRY_CONTRACT_ID)',
+        '  --registry <C...>            Registry ID (PANE_REGISTRY_<NETWORK>_CONTRACT_ID, Testnet fallback PANE_REGISTRY_CONTRACT_ID)',
         '  --expected-hash <hex>        Expected 64-hex descriptor SHA-256 digest',
         '  --function <name>            Require valid descriptor coverage for this function name',
         '  --skip-wasm-inspect          Skip fetching and inspecting on-chain Wasm binary',

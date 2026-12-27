@@ -1,4 +1,4 @@
-import { lookup, validId, isNetwork } from '../../../../lib/contracts';
+import { lookup, validId, isNetwork, networks } from '../../../../lib/contracts';
 export const runtime = 'nodejs';
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
@@ -9,6 +9,19 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       { status: 400 },
     );
   try {
+    // A raw Wasm hash alone cannot identify the network behind the configured URL.
+    const { url, passphrase } = networks[network];
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getNetwork' }),
+      signal: AbortSignal.timeout(6000),
+      cache: 'no-store',
+    });
+    const identity = response.ok ? await response.json() : null;
+    if (identity?.error || identity?.result?.passphrase !== passphrase) {
+      return Response.json({ error: 'Could not verify the configured RPC network.' }, { status: 503 });
+    }
     const data = await lookup(id, network);
     return data
       ? Response.json(data)

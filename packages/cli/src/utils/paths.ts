@@ -131,27 +131,26 @@ export async function resolveInputPaths(
   };
 
   for (const input of patterns) {
-    const trimmed = input.trim();
-    if (!trimmed) {
+    if (!input.trim()) {
       throw new CliUsageError('Empty path argument provided.', 'INVALID_PATH');
     }
 
-    const preferRelative = !path.isAbsolute(trimmed);
+    const preferRelative = !path.isAbsolute(input);
 
-    if (GLOB_META_RE.test(trimmed)) {
-      const { baseAbs, relativePattern } = splitGlobBase(trimmed, cwd);
+    if (GLOB_META_RE.test(input)) {
+      const { baseAbs, relativePattern } = splitGlobBase(input, cwd);
       let baseStat;
       try {
         baseStat = await stat(baseAbs);
       } catch {
         throw new CliUsageError(
-          `Glob base directory does not exist for pattern "${trimmed}".`,
+          `Glob base directory does not exist for pattern "${input}".`,
           'FILE_NOT_FOUND',
         );
       }
       if (!baseStat.isDirectory()) {
         throw new CliUsageError(
-          `Glob base path is not a directory for pattern "${trimmed}".`,
+          `Glob base path is not a directory for pattern "${input}".`,
           'INVALID_PATH',
         );
       }
@@ -166,7 +165,7 @@ export async function resolveInputPaths(
 
       if (matched.length === 0) {
         throw new CliUsageError(
-          `No files matched pattern "${trimmed}".`,
+          `No files matched pattern "${input}".`,
           'FILE_NOT_FOUND',
         );
       }
@@ -177,12 +176,12 @@ export async function resolveInputPaths(
       continue;
     }
 
-    const absPath = path.resolve(cwd, trimmed);
+    const absPath = path.resolve(cwd, input);
     let info;
     try {
       info = await stat(absPath);
     } catch {
-      throw new CliUsageError(`File or directory not found: "${trimmed}".`, 'FILE_NOT_FOUND');
+      throw new CliUsageError(`File or directory not found: "${input}".`, 'FILE_NOT_FOUND');
     }
 
     if (info.isFile()) {
@@ -191,7 +190,7 @@ export async function resolveInputPaths(
       const dirFiles = await collectFilesRecursive(absPath, true);
       if (dirFiles.length === 0) {
         throw new CliUsageError(
-          `Directory "${trimmed}" contains no .json descriptor files.`,
+          `Directory "${input}" contains no .json descriptor files.`,
           'FILE_NOT_FOUND',
         );
       }
@@ -199,7 +198,7 @@ export async function resolveInputPaths(
         addFile(fileAbs, preferRelative);
       }
     } else {
-      throw new CliUsageError(`Path "${trimmed}" is neither a file nor a directory.`, 'INVALID_PATH');
+      throw new CliUsageError(`Path "${input}" is neither a file nor a directory.`, 'INVALID_PATH');
     }
   }
 
