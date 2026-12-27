@@ -43,6 +43,9 @@ export async function verifyManifest(
     functionName,
   } = options;
 
+  if (functionName !== undefined && !functionName.trim()) {
+    throw new RangeError('Function name must not be blank.');
+  }
   const rawJson = typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
   const manifestHash = sha256Utf8Hex(rawJson).toLowerCase();
   const warnings: PaneWarning[] = [];

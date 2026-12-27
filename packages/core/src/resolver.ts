@@ -302,6 +302,7 @@ export async function resolveContractExecutable(
     // Validate decoded tag entry identity matches owner + exact raw tag bytes
     if (
       scAddressToStrKey(tagEntry.contractData.contract) !== ownerStr ||
+      tagEntry.contractData.durability !== xdr.ContractDataDurability.persistent ||
       tagEntry.contractData.key.type !== 'scvExecutableTag' ||
       bytesToHex(toUint8Array(tagEntry.contractData.key.executableTag.bytes)) !==
         bytesToHex(toUint8Array(extRef.tag.bytes))

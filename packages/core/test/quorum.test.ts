@@ -261,3 +261,13 @@ describe('registry evidence boundaries', () => {
     expect(await verify(makeAttestationVal(GOOD_SHA, 1, true), null)).toBe('REVOKED_DESCRIPTOR');
   });
 });
+
+it.each([0, 102])('does not count an impossible attestation ledger %i', async ledger => {
+  const k = buildRegistryAttestationKey(REGISTRY_ID, WASM_HASH, C1);
+  const rpcClient = makeRegistryMockRpc({
+    [k.toXdr('base64')]: encodeContractDataEntry(k, makeAttestationVal(GOOD_SHA, ledger)),
+  }, 101);
+  expect(await checkQuorum({ wasmHash: WASM_HASH, descriptorSha256: GOOD_SHA, curators: [C1],
+    registryContractId: REGISTRY_ID, networkPassphrase: Networks.TESTNET, rpcClient }))
+    .toMatchObject({ status: 'unverified', indeterminate: true, verifiedCount: 0 });
+});

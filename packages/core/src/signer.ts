@@ -49,7 +49,7 @@ export function isPreviewApprovable(preview: PanePreview, blockOn: readonly Pane
 // Preserve typed XDR, including non-display arguments, across the approval callback.
 function approvalSnapshot(preview: PanePreview): string {
   return JSON.stringify(preview, function (key, value) {
-    if (key === 'scVal') return this[key].toXdr('base64');
+    if (key === 'scVal' && typeof this[key]?.toXdr === 'function') return this[key].toXdr('base64');
     return typeof value === 'bigint' ? value.toString() : value;
   });
 }

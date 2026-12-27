@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { sha256 } from '@noble/hashes/sha2';
 import {
   Account,
@@ -550,7 +551,7 @@ describe('Round 5 Final Edge Cases (H2, H9, H3)', () => {
       fetchFn: vi.fn(async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 })) as unknown as typeof fetch,
     });
     const nullDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: nullRpcClient,
     });
@@ -558,7 +559,7 @@ describe('Round 5 Final Edge Cases (H2, H9, H3)', () => {
 
     // Direct null from custom rpcClient
     const directNullDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, null as unknown as RawSimulateTransactionResult),
     });
@@ -575,7 +576,7 @@ describe('Round 5 Final Edge Cases (H2, H9, H3)', () => {
 
     for (const payload of malformedOptionals) {
       const diff = await simulateDiff({
-        xdr: 'DUMMY',
+        xdr: simulationEnvelope,
         networkPassphrase: Networks.TESTNET,
         rpcClient: makeSimpleRpc({}, payload),
       });

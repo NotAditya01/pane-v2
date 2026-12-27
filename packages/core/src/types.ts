@@ -308,6 +308,7 @@ export interface DescribedInvocation {
   intent?: string;
   fields: DescribedField[];
   omittedParameterCount: number;
+  omittedFieldCount?: number;
   /** Mandatory §5.1 & §6 raw view of every argument. */
   rawArgs: DecodedRawArg[];
   fallbackReason?: string;
@@ -716,6 +717,7 @@ export interface FormattedIntentSummary {
   functionName?: string;
   fields: Array<{ label: string; value: string }>;
   omittedParameterCount?: number;
+  omittedFieldCount?: number;
   fallbackReason?: string;
   balanceDeltas: string[];
   warnings: string[];

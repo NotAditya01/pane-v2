@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { sha256 } from '@noble/hashes/sha2';
 import {
   Account,
@@ -690,7 +691,7 @@ describe('Round 4 Final Security Fixes (H2, H9, H3 + schema role parity)', () =>
     // 7. Dynamic non-SAC classification ledger 0 -> unresolvedSacEvidence: true
     const nonSacKey = buildContractInstanceLedgerKey(NON_SAC_CONTRACT);
     const dynZero = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc(
         {
@@ -738,7 +739,7 @@ describe('Round 4 Final Security Fixes (H2, H9, H3 + schema role parity)', () =>
 
     for (const payload of malformedPayloads) {
       const diff = await simulateDiff({
-        xdr: 'DUMMY',
+        xdr: simulationEnvelope,
         networkPassphrase: Networks.TESTNET,
         rpcClient: makeSimpleRpc({}, payload),
       });

@@ -6,6 +6,10 @@ import type {
   TokenMetadataSource,
 } from './types.js';
 
+export function ownMethod<T>(methods: Record<string, T> | undefined, name?: string): T | undefined {
+  return name && methods && Object.prototype.hasOwnProperty.call(methods, name) ? methods[name] : undefined;
+}
+
 /**
  * §5.3 Built-in function descriptors for Stellar Asset Contracts (no Wasm, no SEP-48 spec).
  */

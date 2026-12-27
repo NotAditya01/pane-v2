@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { sha256 } from '@noble/hashes/sha2';
 import {
   Account,
@@ -529,7 +530,7 @@ describe('Round 3 Security Fixes (H8, H2, H6+M3, H9, H3, M7)', () => {
 
     // Unknown sc.type
     const unknownType = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -541,7 +542,7 @@ describe('Round 3 Security Fixes (H8, H2, H6+M3, H9, H3, M7)', () => {
 
     // `created` with both before and after
     const badCreated = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -553,7 +554,7 @@ describe('Round 3 Security Fixes (H8, H2, H6+M3, H9, H3, M7)', () => {
 
     // `deleted` with both before and after
     const badDeleted = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -565,7 +566,7 @@ describe('Round 3 Security Fixes (H8, H2, H6+M3, H9, H3, M7)', () => {
 
     // M3: Unresolved dynamic SAC lookup (missing instance) sets unresolvedSacEvidence=true
     const unresolvedDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -585,7 +586,7 @@ describe('Round 3 Security Fixes (H8, H2, H6+M3, H9, H3, M7)', () => {
     // M3: Confirmed non-SAC contract (valid Wasm ContractInstance) passes cleanly without unresolvedSacEvidence
     const nonSacInstKey = buildContractInstanceLedgerKey(NON_SAC_CONTRACT);
     const confirmedNonSacDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc(
         {
@@ -696,7 +697,7 @@ describe('Round 3 Security Fixes (H8, H2, H6+M3, H9, H3, M7)', () => {
 
     for (const payload of badSimPayloads) {
       const diff = await simulateDiff({
-        xdr: 'DUMMY',
+        xdr: simulationEnvelope,
         networkPassphrase: Networks.TESTNET,
         rpcClient: makeSimpleRpc({}, payload),
       });

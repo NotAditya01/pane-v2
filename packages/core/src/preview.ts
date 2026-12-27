@@ -1,3 +1,4 @@
+import { ownMethod } from './sac.js';
 import { Networks, extractBaseAddress } from '@stellar/stellar-sdk';
 import { decodeMuxedContract } from './cap84.js';
 import {
@@ -166,11 +167,11 @@ export function formatIntent(
   const structs = options?.sep48Spec?.structs ?? {};
 
   if (options?.isSac) {
-    fnDescriptor = functionName ? SAC_BUILTIN_FUNCTIONS[functionName] : undefined;
-    fnSpec = functionName ? SAC_POSITIONAL_SPECS[functionName] : undefined;
+    fnDescriptor = ownMethod(SAC_BUILTIN_FUNCTIONS, functionName);
+    fnSpec = ownMethod(SAC_POSITIONAL_SPECS, functionName);
   } else {
     const doc = parseManifestDoc(manifest);
-    fnDescriptor = functionName ? doc?.functions[functionName] : undefined;
+    fnDescriptor = ownMethod(doc?.functions, functionName);
     fnSpec = functionName
       ? options?.sep48Spec?.functions.find((f) => f.name === functionName)
       : undefined;
@@ -194,6 +195,7 @@ export function formatIntent(
 
   // C3: Always validate arity when a decoded invocation or function spec is present (including 0-arg calls!)
   let omittedParameterCount = 0;
+  let omittedFieldCount = 0;
   if (hasDecodedInvocation || fnSpec) {
     if (!fnSpec) {
       return buildRawFallbackSummary({
@@ -227,7 +229,7 @@ export function formatIntent(
         true,
       );
       if (extracted.status === 'omitted') {
-        omittedParameterCount++;
+        omittedFieldCount++;
         continue;
       }
       if (extracted.status === 'error') {
@@ -406,6 +408,7 @@ export function formatIntent(
     functionName,
     fields,
     omittedParameterCount,
+    omittedFieldCount,
     balanceDeltas,
     warnings,
   };
@@ -1172,8 +1175,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     simulation &&
     isValidPositiveLedger(simulation.latestLedger) &&
     primaryContractId &&
-    !isVerifiedSac &&
-    authoritativeWasmHash
+    (resolvedUsedRpc || authoritativeWasmHash)
   ) {
     const preLedgers = [
       resolvedContract?.minLedger,
@@ -1193,7 +1195,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
         severity: 'MEDIUM',
         message: `Regressing ledger observation: simulation ran at ledger #${simulation.latestLedger}, older than verification ledger #${preMaxLedger}.`,
       });
-    } else if (preMinLedger > 0 && simulation.latestLedger > preMinLedger) {
+    } else if (!isVerifiedSac && authoritativeWasmHash && preMinLedger > 0 && simulation.latestLedger > preMinLedger) {
       try {
         const recheckExec = await resolveContractExecutable({
           contractId: primaryContractId,
@@ -1348,14 +1350,14 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
     // H2: Aggregate, payer-bound spending & recipient reconciliation
     const activeFnDescriptor = isVerifiedSac
       ? primaryFunctionName
-        ? SAC_BUILTIN_FUNCTIONS[primaryFunctionName]
+        ? ownMethod(SAC_BUILTIN_FUNCTIONS, primaryFunctionName)
         : undefined
       : verification?.status === 'verified' && primaryFunctionName
-        ? verification.validation.document?.functions[primaryFunctionName]
+        ? ownMethod(verification.validation.document?.functions, primaryFunctionName)
         : undefined;
     const activeFnSpec = isVerifiedSac
       ? primaryFunctionName
-        ? SAC_POSITIONAL_SPECS[primaryFunctionName]
+        ? ownMethod(SAC_POSITIONAL_SPECS, primaryFunctionName)
         : undefined
       : primaryFunctionName
         ? verification?.wasmInspection?.sep48Spec?.functions.find(
@@ -1471,7 +1473,7 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   );
 
   const sacMethodSupported = Boolean(
-    isVerifiedSac && primaryFunctionName && SAC_BUILTIN_FUNCTIONS[primaryFunctionName],
+    isVerifiedSac && primaryFunctionName && ownMethod(SAC_BUILTIN_FUNCTIONS, primaryFunctionName),
   );
 
   // H8: Strict monotonic precedence: revoked > intent_mismatch > stale > unverified > verified

@@ -785,6 +785,13 @@ export function parseSep48Entries(entries: xdr.ScSpecEntry[]): Sep48Spec {
   return { functions, structs };
 }
 
+export function hasDuplicateMembers(spec: Sep48Spec): boolean {
+  const repeated = (members: { name: string }[]) =>
+    new Set(members.map(member => member.name)).size !== members.length;
+  return spec.functions.some(fn => repeated(fn.inputs)) ||
+    Object.values(spec.structs ?? {}).some(struct => repeated(struct.fields));
+}
+
 // --- Layer 3: SEP-48 Semantic Checks (§4.3) ---
 
 const FORMAT_ACCEPTED_TYPES: Record<FieldFormat, ReadonlySet<Sep48Type['kind']>> = {
@@ -1140,6 +1147,12 @@ export function validateDescriptor(
   const normalizedSpec: Sep48Spec = Array.isArray(sep48Spec)
     ? parseSep48Entries(sep48Spec)
     : sep48Spec;
+
+  if (hasDuplicateMembers(normalizedSpec)) {
+    issues.push({ layer: 3, code: 'DUPLICATE_SPEC_MEMBER', message: 'Repeated input or struct field name in SEP-48 spec.' });
+    for (const name of Object.keys(doc.functions)) functionValidity[name] = false;
+    return { valid: false, document: doc, descriptorSha256, issues, functionValidity };
+  }
 
   for (const [fnName, fnDesc] of Object.entries(doc.functions)) {
     const fnIssues = validateFunctionAgainstSpec(fnName, fnDesc, normalizedSpec);

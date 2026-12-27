@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { sha256 } from '@noble/hashes/sha2';
 import {
   Account,
@@ -416,7 +417,7 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
   it('H6: rejects missing/invalid ledger key, mismatched before/after account, non-canonical i64 SAC before-value, and orphan RotatedAt', async () => {
     // 1. Missing/invalid ledger key rejected
     const badKey = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -461,7 +462,7 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
       }).toXdr('base64');
 
     const mismatchedAcct = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -503,7 +504,7 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
     }).toXdr('base64');
 
     const badSacVal = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -775,7 +776,7 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
     ).toXdr('base64');
 
     const spoofBalDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc(
         { [fakeKey.toXdr('base64')]: spoofedInstance },

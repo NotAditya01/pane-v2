@@ -17,7 +17,6 @@ import type {
   DecodedAuthInvocation,
   DecodedMuxedRecipient,
   DecodedRawArg,
-  DecodedXdrPayload,
   DeclaredCallRef,
   PaneWarning,
   RawSimulateStateChange,
@@ -642,13 +641,8 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   const unexpectedCalls: UnexpectedCall[] = [];
 
   // H4: Inspect decoded payload before selecting authMode
-  let decodedPayload: DecodedXdrPayload | null = null;
-  try {
-    decodedPayload = decodeXdr(txXdr);
-  } catch {
-    // Allow synthetic placeholder XDR in direct unit tests that mock rpcClient
-    decodedPayload = null;
-  }
+  const decodedPayload = decodeXdr(txXdr);
+  const skippedAuth = decodedPayload.skippedOperations?.flatMap(op => op.authEntries ?? []) ?? [];
 
   // H4: Handle standalone SEP-43 HashIDPreimage offline without calling simulateTransaction
   if (decodedPayload?.kind === 'HASH_ID_PREIMAGE_SOROBAN_AUTH' && decodedPayload.preimageAuth) {
@@ -702,7 +696,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   }
 
   const hasExistingAuthEntries = Boolean(
-    decodedPayload?.operations.some((op) => op.authEntries.length > 0),
+    skippedAuth.length > 0 || decodedPayload.operations.some((op) => op.authEntries.length > 0),
   );
   const selectedAuthMode: 'record' | 'enforce' = hasExistingAuthEntries ? 'enforce' : 'record';
 
@@ -781,7 +775,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
 
   // H4: Always inspect original transaction auth entries & expiration ledgers independently
   const refLedger = Math.max(latestLedger, isValidPositiveLedger(currentLedger) ? currentLedger : 0);
-  const operations = decodedPayload?.operations ?? [];
+  const operations = decodedPayload.operations;
   const primary = operations[0];
   const originalAuthNodes: SimulatedAuthNode[] = [];
   const mismatch = (reason: string) => {
@@ -791,6 +785,7 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     unexpectedCalls.push({ contractId, functionName, authDepth: 0, reason });
   };
 
+  const verifiedSacSet = new Set(verifiedSacContractIds);
   const approvals: SimulatedAuthNode[] = [];
   function collectApprovals(node: SimulatedAuthNode) {
     if (!node.isDeclared && node.functionName === 'approve' && node.contractId) approvals.push(node);
@@ -800,7 +795,8 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   // Report risks from the actual authorization, even if the operation itself
   // requested a smaller amount or an earlier expiry and the preview is blocked.
   function inspectUnexpectedApproval(node: SimulatedAuthNode) {
-    if (node.contractId && verifiedSacSet.has(node.contractId)) {
+    if (node.contractId && (verifiedSacSet.has(node.contractId) ||
+        resolveVerifiedSacAsset(node.contractId, networkPassphrase, extraSacAssets))) {
       const amount = node.args[2]?.scVal;
       const expiration = node.args[3]?.scVal;
       if (amount?.type === 'scvI128') {
@@ -849,7 +845,10 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     for (const entry of op.authEntries) originalAuthNodes.push(inspectEntry(entry, op));
   }
 
+  for (const entry of skippedAuth) originalAuthNodes.push(inspectEntry(entry, undefined));
+
   if (typeof sim.error === 'string' && sim.error.length > 0) {
+    approvals.forEach(inspectUnexpectedApproval);
     return {
       ok: false,
       latestLedger,
@@ -877,7 +876,6 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
   let malformedEvidence = optionalFieldsMalformed;
   let unresolvedSacEvidence = false;
   let upgradeDetected = false;
-  const verifiedSacSet = new Set(verifiedSacContractIds);
 
   if (!latestLedgerValid) {
     warnings.push({
@@ -1089,9 +1087,8 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
     }
   }
 
-  if (authTree.length === 0 && originalAuthNodes.length > 0) {
-    authTree.push(...originalAuthNodes);
-  }
+  if (authTree.length === 0) authTree.push(...originalAuthNodes);
+  else if (skippedAuth.length) authTree.push(...originalAuthNodes.slice(-skippedAuth.length));
 
   for (const approval of approvals) candidateSacContracts.add(approval.contractId!);
   const { statusMap: sacStatusByContract, sacLookupLedger } = await resolveDynamicSacContractIds(
@@ -1245,6 +1242,12 @@ export async function simulateDiff(options: SimulateDiffOptions): Promise<Simula
       }
     }
 
+    if (topicRecipient && muxedRecipient?.recipient && muxedRecipient.recipient !== topicRecipient) {
+      malformedEvidence = true;
+      muxedRecipient = undefined;
+      warnings.push({ code: 'MALFORMED_SIMULATION', severity: 'HIGH',
+        message: 'Muxed recipient conflicts with the event recipient topic.' });
+    }
     events.push({
       contractId,
       topics,

@@ -125,12 +125,6 @@ export function decodeToMuxedIdMap(
 
   let muxedVal: xdr.ScVal | undefined;
   let recipient: string | undefined = fallbackRecipient;
-  let contractId: string | undefined =
-    fallbackRecipient && fallbackRecipient.startsWith('C')
-      ? fallbackRecipient
-      : fallbackRecipient && fallbackRecipient.startsWith('W')
-        ? decodeMuxedContract(fallbackRecipient)?.contractId
-        : undefined;
   let amount: bigint | undefined;
 
   for (const entry of scVal.map ?? []) {
@@ -147,18 +141,14 @@ export function decodeToMuxedIdMap(
     } else if (key === 'to' && entry.val.type === 'scvAddress') {
       const addrStr = scAddressToStrKey(entry.val.address);
       recipient = addrStr;
-      if (addrStr.startsWith('C')) {
-        contractId = addrStr;
-      } else if (addrStr.startsWith('W')) {
-        const dec = decodeMuxedContract(addrStr);
-        if (dec) contractId = dec.contractId;
-      }
     } else if (key === 'amount') {
       const amt = scValToBigIntSafe(entry.val);
       if (amt !== null) amount = amt;
     }
   }
 
+  const contractId = recipient?.startsWith('C') ? recipient :
+    recipient?.startsWith('W') ? decodeMuxedContract(recipient)?.contractId : undefined;
   if (!muxedVal || muxedVal.type === 'scvVoid') {
     return null;
   }

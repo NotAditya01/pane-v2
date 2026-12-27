@@ -58,7 +58,7 @@ export function inferRpcUrl(networkPassphrase: string, explicitRpcUrl?: string):
     return explicitRpcUrl.trim();
   }
   const matched = DEFAULT_RPC_URLS[networkPassphrase];
-  if (matched) {
+  if (Object.prototype.hasOwnProperty.call(DEFAULT_RPC_URLS, networkPassphrase) && typeof matched === 'string') {
     return matched;
   }
   throw new Error(
@@ -91,13 +91,7 @@ export interface CreateSorobanRpcClientOptions {
 export function createSorobanRpcClient(
   options: CreateSorobanRpcClientOptions,
 ): SorobanRpcClient {
-  const rpcUrl = options.rpcUrl
-    ? options.rpcUrl.trim()
-    : options.networkPassphrase
-      ? inferRpcUrl(options.networkPassphrase)
-      : (() => {
-          throw new Error('Either rpcUrl or networkPassphrase must be provided.');
-        })();
+  const rpcUrl = inferRpcUrl(options.networkPassphrase ?? '', options.rpcUrl);
 
   const fetchImpl = options.fetchFn ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') {

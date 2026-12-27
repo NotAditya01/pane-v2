@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -510,7 +511,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
     }).toXdr('base64');
 
     const malformedDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, {
         latestLedger: 100,
@@ -560,7 +561,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
     }).toXdr('base64');
 
     const upgradeDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, {
         latestLedger: 101,
@@ -608,7 +609,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
     ).toXdr('base64');
 
     const tlDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, {
         latestLedger: 100,
@@ -620,7 +621,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
 
     // M3: Arbitrary custom contract storage shaped like Balance(Address) is NOT classified as sac_balance
     const customBalDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, {
         latestLedger: 100,
@@ -663,7 +664,7 @@ describe('Round 1 Security Fixes (Astra Review C1–L3)', () => {
     }).toXdr('base64');
 
     const evDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockRpc({}, { latestLedger: 100, events: [transferEv] }),
     });

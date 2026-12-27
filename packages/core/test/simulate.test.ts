@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { Address, Keypair, Networks, StrKey, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -118,6 +119,12 @@ function makeMockSimRpc(simResult: RawSimulateTransactionResult): SorobanRpcClie
 }
 
 describe('simulateDiff Lie Detector', () => {
+  it('stops at local decode failure before any RPC request', async () => {
+    const rpcClient = makeMockSimRpc({ latestLedger: 1 });
+    await expect(simulateDiff({ xdr: 'invalid', networkPassphrase: Networks.TESTNET, rpcClient })).rejects.toThrow();
+    expect(rpcClient.simulateTransaction).not.toHaveBeenCalled();
+  });
+
   it('verifies an honest swap with SAC balance deltas, verified SAC transfer event, and CAP-84 to_muxed_id', async () => {
     const muxedW = encodeMuxedContract(ROUTER_CONTRACT, 4242n);
     const beforeSac = makeSacBalanceLedgerEntry(XLM_SAC, USER, 100_000_000n);
@@ -164,7 +171,7 @@ describe('simulateDiff Lie Detector', () => {
     });
 
     const diff = await simulateDiff({
-      xdr: 'DUMMY_TX_XDR',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient,
       declaredCalls: [{ contractId: ROUTER_CONTRACT, functionName: 'swap' }],
@@ -187,7 +194,7 @@ describe('simulateDiff Lie Detector', () => {
     expect(diff.events[0]!.muxedRecipient?.muxedId).toBe(4242n);
     // CAP-84 W... arg decoded in authTree
     expect(diff.authTree[0]?.muxedRecipients?.[0]?.strkey).toBe(muxedW);
-    expect(rpcClient.simulateTransaction).toHaveBeenCalledWith('DUMMY_TX_XDR', { authMode: 'record' });
+    expect(rpcClient.simulateTransaction).toHaveBeenCalledWith(simulationEnvelope, { authMode: 'record' });
   });
 
   it('flags spoofed "transfer" event from unverified contract', async () => {
@@ -199,7 +206,7 @@ describe('simulateDiff Lie Detector', () => {
     );
 
     const diff = await simulateDiff({
-      xdr: 'DUMMY_TX_XDR',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockSimRpc({
         latestLedger: 1_000_000,
@@ -222,7 +229,7 @@ describe('simulateDiff Lie Detector', () => {
     );
 
     const diff = await simulateDiff({
-      xdr: 'DUMMY_TX_XDR',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockSimRpc({
         latestLedger: 1_000_000,
@@ -244,7 +251,7 @@ describe('simulateDiff Lie Detector', () => {
   it('does NOT flag a privileged call when it is explicitly declared at top level', async () => {
     const declaredApprove = makeAuthEntry(makeContractFnInv(XLM_SAC, 'approve', []));
     const diff = await simulateDiff({
-      xdr: 'DUMMY_TX_XDR',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeMockSimRpc({
         latestLedger: 1_000_000,

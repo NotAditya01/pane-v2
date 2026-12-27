@@ -1,3 +1,4 @@
+import { simulationEnvelope } from './envelope.js';
 import { sha256 } from '@noble/hashes/sha2';
 import {
   Account,
@@ -324,7 +325,7 @@ describe('Round 6 Surgical Fixes (H2 aliased-path continuation & H3 restorePream
 
     for (const restorePreamble of invalidPreambles) {
       const diff = await simulateDiff({
-        xdr: 'DUMMY',
+        xdr: simulationEnvelope,
         networkPassphrase: Networks.TESTNET,
         rpcClient: makeSimpleRpc({}, {
           latestLedger: 100,
@@ -341,7 +342,7 @@ describe('Round 6 Surgical Fixes (H2 aliased-path continuation & H3 restorePream
 
     // Also ensure error-return path does not propagate malformed restorePreamble or throw
     const errorWithBadPreamble = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,
@@ -356,7 +357,7 @@ describe('Round 6 Surgical Fixes (H2 aliased-path continuation & H3 restorePream
 
     // Valid restorePreamble preserves restorePreamble and emits RESTORE_PREAMBLE_REQUIRED
     const validDiff = await simulateDiff({
-      xdr: 'DUMMY',
+      xdr: simulationEnvelope,
       networkPassphrase: Networks.TESTNET,
       rpcClient: makeSimpleRpc({}, {
         latestLedger: 100,

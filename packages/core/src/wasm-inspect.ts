@@ -8,7 +8,7 @@ import type {
   WasmInspectionIssue,
   WasmInspectionResult,
 } from './types.js';
-import { parseSep48Entries } from './validator.js';
+import { hasDuplicateMembers, parseSep48Entries } from './validator.js';
 
 export const WASM_VALTYPE_I32 = 0x7f;
 export const WASM_VALTYPE_I64 = 0x7e;
@@ -384,6 +384,9 @@ export function inspectWasm(
 
   // Parse SEP-48 entries and check for duplicate function names
   const sep48Spec: Sep48Spec = parseSep48Entries(specEntries);
+  if (hasDuplicateMembers(sep48Spec)) {
+    issues.push({ code: 'SPEC_MALFORMED', message: 'Duplicate SEP-48 input or struct field name.' });
+  }
   const specFnMap = new Map<string, Sep48FunctionSpec>();
   for (const fn of sep48Spec.functions) {
     if (specFnMap.has(fn.name)) {

@@ -23,6 +23,7 @@ import {
   tokenMetadataConflictFlag,
 } from './risks.js';
 import {
+  ownMethod,
   SAC_BUILTIN_FUNCTIONS,
   SAC_POSITIONAL_SPECS,
   resolveTokenMetadata,
@@ -220,7 +221,7 @@ async function resolveWasmDescriptorContext(
   }
 
   const fnDescriptor = validation.document.functions[functionName];
-  if (!fnDescriptor) {
+  if (!Object.prototype.hasOwnProperty.call(validation.document.functions, functionName) || !fnDescriptor) {
     return {
       ctx: null,
       trust,
@@ -229,7 +230,7 @@ async function resolveWasmDescriptorContext(
     };
   }
 
-  if (validation.functionValidity[functionName] === false) {
+  if (validation.functionValidity[functionName] !== true) {
     const fnIssue = validation.issues.find((i) => i.functionName === functionName);
     return {
       ctx: null,
@@ -325,7 +326,7 @@ async function renderInvocationWithDescriptor(params: {
   const fields = fnDescriptor.fields ?? [];
   const describedFields: DescribedField[] = [];
   const displayedTopLevelInputs = new Set<string>();
-  let omittedByBounds = 0;
+  let omittedFieldCount = 0;
 
   const networkPassphrase = opts.networkPassphrase ?? Networks.TESTNET;
   const expiryThreshold = opts.distantExpiryLedgers ?? DEFAULT_DISTANT_EXPIRY_LEDGERS;
@@ -340,7 +341,7 @@ async function renderInvocationWithDescriptor(params: {
     );
 
     if (extracted.status === 'omitted') {
-      omittedByBounds++;
+      omittedFieldCount++;
       continue;
     }
 
@@ -414,7 +415,7 @@ async function renderInvocationWithDescriptor(params: {
         functionName,
         label: field.label,
       });
-      if (infFlag) riskFlags.push(infFlag);
+      if (functionName === 'approve' && infFlag) riskFlags.push(infFlag);
 
       // Resolve token contract ID
       let tokenContractId = contractId;
@@ -637,7 +638,8 @@ async function renderInvocationWithDescriptor(params: {
     functionName,
     intent: fnDescriptor.intent,
     fields: describedFields,
-    omittedParameterCount: omittedTopLevel + omittedByBounds,
+    omittedParameterCount: omittedTopLevel,
+    omittedFieldCount,
     rawArgs: labeledRawArgs,
     sacAssetDisplay,
   };
@@ -686,8 +688,8 @@ async function describeAuthNode(
       networkPassphrase,
       opts.sacAssets,
     );
-    const sacFnDesc = sacMeta ? SAC_BUILTIN_FUNCTIONS[node.functionName] : undefined;
-    const sacFnSpec = sacMeta ? SAC_POSITIONAL_SPECS[node.functionName] : undefined;
+    const sacFnDesc = sacMeta ? ownMethod(SAC_BUILTIN_FUNCTIONS, node.functionName) : undefined;
+    const sacFnSpec = sacMeta ? ownMethod(SAC_POSITIONAL_SPECS, node.functionName) : undefined;
 
     let fnDesc: FunctionDescriptor | undefined;
     let fnSpec: Sep48FunctionSpec | undefined;
@@ -999,8 +1001,8 @@ export async function describe(
       networkPassphrase,
       opts.sacAssets,
     );
-    const sacFnDesc = sacMeta ? SAC_BUILTIN_FUNCTIONS[op.functionName] : undefined;
-    const sacFnSpec = sacMeta ? SAC_POSITIONAL_SPECS[op.functionName] : undefined;
+    const sacFnDesc = sacMeta ? ownMethod(SAC_BUILTIN_FUNCTIONS, op.functionName) : undefined;
+    const sacFnSpec = sacMeta ? ownMethod(SAC_POSITIONAL_SPECS, op.functionName) : undefined;
 
     if (sacMeta && sacFnDesc && sacFnSpec) {
       const described = await renderInvocationWithDescriptor({

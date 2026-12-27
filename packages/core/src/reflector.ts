@@ -147,7 +147,9 @@ export async function getReflectorUsdEstimate(
   // usdCents = (amountBigInt * priceData.price * 100n) / 10^(decimals + priceData.decimals)
   const totalScaleExp = decimals + priceData.decimals;
   const divisor = 10n ** BigInt(totalScaleExp);
-  const scaledCents = (amountBigInt * priceData.price * 100n) / divisor;
+  const numerator = amountBigInt * priceData.price * 100n;
+  const half = divisor / 2n;
+  const scaledCents = (numerator + (numerator < 0n ? -half : half)) / divisor;
   const usdEstimate = formatScaledBigInt(scaledCents, 2, {
     groupThousands: false,
     trimTrailingZeros: false,

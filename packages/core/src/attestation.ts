@@ -7,6 +7,13 @@ import type {
 export const DEFAULT_ATTESTATION_CACHE_TTL_MS = 12_000; // 10-15s per brief
 export const DEFAULT_ATTESTATION_CACHE_MAX_ENTRIES = 1024;
 
+function cacheExpiry(now: number, ttl: number): number {
+  if (!Number.isFinite(now) || !Number.isFinite(ttl) || ttl < 0 || !Number.isFinite(now + ttl)) {
+    throw new RangeError('Invalid attestation cache time or lifetime.');
+  }
+  return now + ttl;
+}
+
 interface CacheEntry {
   expiresAt: number;
   result: AttestationVerificationResult;
@@ -49,6 +56,7 @@ export class AttestationCache {
   }
 
   get(key: string, now: number = Date.now()): AttestationVerificationResult | null {
+    cacheExpiry(now, 0);
     const entry = this.store.get(key);
     if (!entry) return null;
     if (now >= entry.expiresAt) {
@@ -64,9 +72,10 @@ export class AttestationCache {
     ttlMs: number = DEFAULT_ATTESTATION_CACHE_TTL_MS,
     now: number = Date.now(),
   ): void {
+    const expiresAt = cacheExpiry(now, ttlMs);
     this.enforceMapCapacity(this.store, key, now);
     this.store.set(key, {
-      expiresAt: now + ttlMs,
+      expiresAt,
       result: { ...result, fromCache: false },
     });
   }
@@ -78,6 +87,7 @@ export class AttestationCache {
   ): AttestationVerificationResult | null {
     const map = this.providerStores.get(provider);
     if (!map) return null;
+    cacheExpiry(now, 0);
     const entry = map.get(key);
     if (!entry) return null;
     if (now >= entry.expiresAt) {
@@ -99,9 +109,10 @@ export class AttestationCache {
       map = new Map<string, CacheEntry>();
       this.providerStores.set(provider, map);
     }
+    const expiresAt = cacheExpiry(now, ttlMs);
     this.enforceMapCapacity(map, key, now);
     map.set(key, {
-      expiresAt: now + ttlMs,
+      expiresAt,
       result: { ...result, fromCache: false },
     });
   }
@@ -158,6 +169,7 @@ export async function verifyAttestation(
     now = Date.now(),
   } = opts;
 
+  cacheExpiry(now, cacheTtlMs);
   const expectedHex = descriptorSha256.toLowerCase();
   const trustedSet = new Set(trustedCurators);
   // M7: Scope cache entries inside a provider-owned WeakMap (plus explicit/provider scope string)
