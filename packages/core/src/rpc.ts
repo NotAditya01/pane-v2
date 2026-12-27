@@ -13,6 +13,21 @@ export const DEFAULT_RPC_URLS: Readonly<Record<string, string>> = {
   [Networks.STANDALONE]: 'http://localhost:8000/soroban/rpc',
 };
 
+export class InvalidLedgerResponse extends Error {}
+
+export function indexLedgerEntries(keys: string[], entries: RawLedgerEntryResult[]) {
+  const pending = new Set(keys);
+  const index = new Map<string, RawLedgerEntryResult>();
+  if (!Array.isArray(entries)) throw new InvalidLedgerResponse('Invalid ledger entries.');
+  for (const entry of entries) {
+    if (!entry || typeof entry.xdr !== 'string' || !entry.xdr.trim() || !pending.delete(entry.key)) {
+      throw new InvalidLedgerResponse('Malformed, duplicate or unexpected ledger entry.');
+    }
+    index.set(entry.key, entry);
+  }
+  return index;
+}
+
 const MAX_KEYS_PER_RPC_BATCH = 200;
 
 /**
@@ -164,6 +179,9 @@ export function createSorobanRpcClient(
           entries?: RawLedgerEntryResult[] | null;
         }>('getLedgerEntries', { keys: chunk });
 
+        if (!res || typeof res !== 'object' || Array.isArray(res)) {
+          throw new InvalidLedgerResponse('Malformed ledger response.');
+        }
         if (isValidPositiveLedger(res.latestLedger)) {
           if (res.latestLedger > latestLedger) {
             latestLedger = res.latestLedger;
@@ -175,7 +193,7 @@ export function createSorobanRpcClient(
           // H9: Never skip invalid/missing/non-positive chunk ledgers; mark minLedger indeterminate (0).
           anyInvalidLedger = true;
         }
-        for (const entry of res.entries ?? []) {
+        for (const entry of indexLedgerEntries(chunk, res.entries ?? []).values()) {
           allEntries.push(entry);
           byKey.set(entry.key, entry);
         }

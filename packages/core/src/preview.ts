@@ -474,6 +474,46 @@ function reconcileSpendingIntent(params: {
   const debits = stateChanges.filter((sc) => sc.delta < 0n);
   const credits = stateChanges.filter((sc) => sc.delta > 0n);
 
+  if (isSac && functionName === 'burn') {
+    const from = rawArgs[0]?.scVal;
+    const amount = rawArgs[1]?.scVal;
+    const expected = amount?.type === 'scvI128' ? scValToBigIntSafe(amount) : null;
+    const mismatch = (message: string) => ({
+      warnings: [{ code: 'INTENT_MISMATCH', severity: 'HIGH', message }] as PaneWarning[],
+      intentMismatch: true,
+      unreconciled: false,
+    });
+    if (!contractId || rawArgs.length !== 2 || from?.type !== 'scvAddress' ||
+        !['scAddressTypeAccount', 'scAddressTypeContract'].includes(from.address.type) ||
+        expected === null || expected < 0n) {
+      return mismatch('Invalid SAC burn source or amount.');
+    }
+    const holder = scAddressToAuthorizerBase(from.address);
+    let burned = 0n;
+    for (const change of stateChanges) {
+      if (change.delta === 0n) continue;
+      const sameAsset = normalizeDeltaAssetId(change, networkPassphrase) === contractId;
+      if (change.delta > 0n && !sameAsset) continue;
+      if (!sameAsset || normalizeRecipientAddress(change.account) !== holder || change.delta > 0n) {
+        return mismatch('SAC burn produced an unexpected asset, account or credit.');
+      }
+      if (burned !== 0n || holder === sacMetadata?.issuer) {
+        return mismatch('SAC burn reported duplicate or impossible issuer debits.');
+      }
+      burned = -change.delta;
+    }
+    if (expected > 0n && burned === 0n) {
+      return {
+        warnings: [{ code: 'INTENT_UNRECONCILED_SPENDING', severity: 'HIGH',
+          message: 'Missing sender debit evidence for SAC burn.' }],
+        intentMismatch: false,
+        unreconciled: true,
+      };
+    }
+    if (burned !== expected) return mismatch('SAC burn debit differs from the declared amount.');
+    return { warnings: [], intentMismatch: false, unreconciled: false };
+  }
+
   // Built-in SAC `transfer(from, to, amount)` full debit + credit reconciliation (even when debits is empty!)
   if (isSac && functionName === 'transfer' && contractId && fnSpec && rawArgs.length === fnSpec.inputs.length) {
     const scVals = rawArgs.map((a) => a.scVal);

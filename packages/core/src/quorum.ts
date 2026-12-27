@@ -1,6 +1,6 @@
 import { Address, xdr } from '@stellar/stellar-sdk';
 import { hexToBytes } from './bytes.js';
-import { createSorobanRpcClient, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
+import { createSorobanRpcClient, indexLedgerEntries, InvalidLedgerResponse, isValidLedgerRange, isValidPositiveLedger } from './rpc.js';
 import { decodeAttestationScVal } from './soroban-attestation.js';
 import type {
   CheckQuorumOptions,
@@ -246,7 +246,26 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       });
     }
 
-    const resp = await client.getLedgerEntries(keys);
+    let resp: Awaited<ReturnType<typeof client.getLedgerEntries>>;
+    try {
+      resp = await client.getLedgerEntries(keys);
+      const index = indexLedgerEntries(keys.map(k => k.toXdr('base64')), resp?.entries);
+      if (!(resp.byKey instanceof Map) || index.size !== resp.byKey.size ||
+          [...index].some(([key, entry]) => {
+            const indexed = resp.byKey.get(key);
+            return indexed?.key !== key || indexed.xdr !== entry.xdr;
+          })) {
+        throw new InvalidLedgerResponse('Ledger index disagrees with raw entries.');
+      }
+    } catch (error) {
+      if (!(error instanceof InvalidLedgerResponse)) throw error;
+      for (const curator of toFetch) {
+        stateByCurator.set(curator, {
+          attestation: null, revokedHash: false, rotatedTo: null, rotatedAt: null, malformed: true,
+        });
+      }
+      return;
+    }
     const respMax = isValidPositiveLedger(resp.latestLedger) ? resp.latestLedger : 0;
     const respMin =
       resp.minLedger !== undefined
@@ -281,7 +300,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
       let attestation: OnChainAttestation | null = null;
       if (attEntry.state === 'ok') {
         attestation = decodeAttestationScVal(attEntry.val, normalizedWasm, curator);
-        if (!attestation) {
+        if (!attestation || attestation.ledger > respMax) {
           malformed = true;
         }
       }
@@ -307,7 +326,7 @@ export async function checkQuorum(options: CheckQuorumOptions): Promise<QuorumRe
 
       let rotatedAt: number | null = null;
       if (rotAtEntry.state === 'ok') {
-        if (rotAtEntry.val.type === 'scvU32') {
+        if (rotAtEntry.val.type === 'scvU32' && rotAtEntry.val.u32 > 0 && rotAtEntry.val.u32 <= respMax) {
           rotatedAt = rotAtEntry.val.u32;
         } else {
           malformed = true;

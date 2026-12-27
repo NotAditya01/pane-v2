@@ -747,3 +747,40 @@ describe('Round 4 Final Security Fixes (H2, H9, H3 + schema role parity)', () =>
     }
   });
 });
+
+describe('direct SAC burn evidence', () => {
+  const debit = (amount: bigint, asset = USDC_SAC, holder = USER) => ({
+    type: 'updated' as const,
+    key: makeSacBalanceKey(asset, holder),
+    before: makeSacBalanceEntry(asset, holder, 500n),
+    after: makeSacBalanceEntry(asset, holder, 500n - amount),
+  });
+
+  it.each([
+    ['exact', 100n, [debit(100n)], 'verified'],
+    ['zero', 0n, [], 'verified'],
+    ['missing', 100n, [], 'unverified'],
+    ['partial', 100n, [debit(50n)], 'intent_mismatch'],
+    ['duplicate', 100n, [debit(50n), debit(50n)], 'intent_mismatch'],
+    ['excess', 100n, [debit(101n)], 'intent_mismatch'],
+    ['zero with debit', 0n, [debit(1n)], 'intent_mismatch'],
+    ['wrong holder', 100n, [debit(100n, USDC_SAC, CURATOR)], 'intent_mismatch'],
+    ['wrong asset', 100n, [debit(100n, XLM_SAC)], 'intent_mismatch'],
+    ['credit', 100n, [debit(100n), debit(-100n, USDC_SAC, CURATOR)], 'intent_mismatch'],
+    ['issuer', 100n, [], 'unverified'],
+  ] as const)('%s', async (name, amount, changes, status) => {
+    const holder = name === 'issuer' ? USDC_ISSUER : USER;
+    const tx = new TransactionBuilder(new Account(holder, '1'), {
+      fee: '100', networkPassphrase: Networks.TESTNET,
+    }).addOperation(new Contract(USDC_SAC).call('burn', Address.fromString(holder).toScVal(),
+      xdr.ScVal.scvI128(new xdr.Int128Parts({ hi: 0n, lo: amount })))).setTimeout(30).build();
+    const preview = await buildPreview({
+      xdr: tx.toXDR(), networkPassphrase: Networks.TESTNET,
+      rpcClient: makeSimpleRpc({}, {
+        latestLedger: 100, results: [{ xdr: VOID_SCVAL_XDR, auth: [] }], stateChanges: [...changes],
+      }),
+    });
+    expect(preview.status).toBe(status);
+    expect(preview.intent.mode).toBe(status === 'verified' ? 'described' : 'raw_fallback');
+  });
+});

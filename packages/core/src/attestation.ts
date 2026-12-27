@@ -180,21 +180,21 @@ export async function verifyAttestation(
   let trustedMatch: { curator: string; attestation: OnChainAttestation } | null = null;
   let untrustedMatch: { curator: string; attestation: OnChainAttestation } | null = null;
   let hashMismatch: { curator: string; attestation: OnChainAttestation } | null = null;
-  let rpcError: unknown = null;
+  let lookupFailed = false;
+  let rpcError: unknown;
 
   for (const curator of orderedCurators) {
-    let attestation: OnChainAttestation | null;
-    let hashRevoked: boolean;
-    try {
-      [attestation, hashRevoked] = await Promise.all([
-        provider.getAttestation(wasmHash, curator),
-        provider.isHashRevoked(curator, expectedHex),
-      ]);
-    } catch (err) {
-      if (trustedSet.has(curator)) {
-        rpcError = err;
-      }
-      continue;
+    const [record, veto] = await Promise.allSettled([
+      Promise.resolve().then(() => provider.getAttestation(wasmHash, curator)),
+      Promise.resolve().then(() => provider.isHashRevoked(curator, expectedHex)),
+    ]);
+    const attestation = record.status === 'fulfilled' ? record.value : null;
+    const hashRevoked = veto.status === 'fulfilled' && veto.value === true;
+    if (trustedSet.has(curator) && (record.status === 'rejected' || veto.status === 'rejected' ||
+        typeof veto.value !== 'boolean' || record.value === undefined)) {
+      lookupFailed = true;
+      rpcError = record.status === 'rejected' ? record.reason :
+        veto.status === 'rejected' ? veto.reason : 'Malformed registry response';
     }
 
     // Permanent revoked-hash blocklist check (M1 RevokedHashKey)
@@ -257,7 +257,7 @@ export async function verifyAttestation(
   }
 
   // M7: Do not return TRUSTED_ATTESTATION if any trusted curator lookup failed via RPC
-  if (rpcError) {
+  if (lookupFailed) {
     return {
       state: 'UNATTESTED_DESCRIPTOR',
       forceRawFallback: false,

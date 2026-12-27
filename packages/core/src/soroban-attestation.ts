@@ -31,7 +31,7 @@ export function decodeAttestationScVal(
   if (!retval || retval.type === 'scvVoid') {
     return null;
   }
-  if (retval.type !== 'scvMap') {
+  if (retval.type !== 'scvMap' || retval.map?.length !== 4) {
     return null;
   }
 
@@ -55,7 +55,7 @@ export function decodeAttestationScVal(
     }
   }
 
-  if (descriptorSha256 === null || uri === null || ledger === null || revoked === null) {
+  if (descriptorSha256?.length !== 64 || uri === null || ledger === null || ledger < 1 || revoked === null) {
     return null;
   }
 
@@ -125,7 +125,10 @@ export function createSorobanAttestationProvider(
         xdr.ScVal.scvBytes(hexToBytes(wasmHash)),
         Address.fromString(curator).toScVal(),
       );
-      return decodeAttestationScVal(retval, wasmHash, curator);
+      if (retval?.type === 'scvVoid') return null;
+      const attestation = decodeAttestationScVal(retval, wasmHash, curator);
+      if (!attestation) throw new Error('Malformed registry attestation.');
+      return attestation;
     },
 
     async isHashRevoked(curator: string, descriptorSha256: string): Promise<boolean> {
@@ -135,7 +138,8 @@ export function createSorobanAttestationProvider(
         Address.fromString(curator).toScVal(),
         xdr.ScVal.scvBytes(hexToBytes(descriptorSha256)),
       );
-      return decodeBoolScVal(retval);
+      if (retval?.type !== 'scvBool') throw new Error('Unreadable registry revocation.');
+      return retval.b;
     },
   };
 }

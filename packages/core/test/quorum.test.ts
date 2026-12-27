@@ -5,6 +5,9 @@ import {
   buildRegistryRevokedHashKey,
   buildRegistryRotatedToKey,
   checkQuorum,
+  createSorobanAttestationProvider,
+  createSorobanRpcClient,
+  verifyAttestation,
   hexToBytes,
 } from '../src/index.js';
 import type { RawLedgerEntryResult, SorobanRpcClient } from '../src/index.js';
@@ -202,5 +205,59 @@ describe('quorum multi-curator & 1-veto revocation engine', () => {
     expect(report.verifiedCount).toBe(1);
     expect(report.votes[0]?.rotationChain).toEqual([C1, C1_NEW, C1_NEWER]);
     expect(report.votes[0]?.activeCurator).toBe(C1_NEWER);
+  });
+});
+
+describe('registry evidence boundaries', () => {
+  const options = { wasmHash: WASM_HASH, descriptorSha256: GOOD_SHA, curators: [C1],
+    threshold: 1, registryContractId: REGISTRY_ID, networkPassphrase: Networks.TESTNET };
+  const key = buildRegistryAttestationKey(REGISTRY_ID, WASM_HASH, C1);
+  const item = { key: key.toXdr('base64'), xdr: encodeContractDataEntry(key, makeAttestationVal(GOOD_SHA, 100)) };
+  const revoked = { ...item, xdr: encodeContractDataEntry(key, makeAttestationVal(GOOD_SHA, 100, true)) };
+  const client = (entries: unknown) => createSorobanRpcClient({
+    networkPassphrase: Networks.TESTNET,
+    fetchFn: async () => Response.json({ result: { latestLedger: 101, entries } }),
+  });
+  it.each([[item, item], [revoked, item], [item, revoked], [item, { ...item, key: 'other' }],
+    [item, null]])('rejects ambiguous ledger records %#', async (a, b) => {
+    expect(await checkQuorum({ ...options, rpcClient: client([a, b]) }))
+      .toMatchObject({ status: 'unverified', indeterminate: true, verifiedCount: 0 });
+  });
+  it('rejects records requested only in a later chunk', async () => {
+    const keys = Array.from({ length: 200 }, () =>
+      buildRegistryRotatedToKey(REGISTRY_ID, Keypair.random().publicKey()));
+    await expect(client([item]).getLedgerEntries([...keys, key])).rejects.toThrow(/unexpected/);
+    expect((await checkQuorum({ ...options, rpcClient: client([item]) })).status).toBe('verified');
+  });
+  it('rejects conflicting injected indexes', async () => {
+    const rpcClient = makeRegistryMockRpc({});
+    rpcClient.getLedgerEntries = async () => ({
+      latestLedger: 101, entries: [revoked], byKey: new Map([[item.key, item]]),
+    });
+    expect(await checkQuorum({ ...options, rpcClient })).toMatchObject({ status: 'unverified', indeterminate: true });
+  });
+
+  const good = makeAttestationVal(GOOD_SHA, 100);
+  async function verify(record: xdr.ScVal | null, veto: xdr.ScVal | null) {
+    const values = [good, xdr.ScVal.scvBool(false), record, veto];
+    const provider = createSorobanAttestationProvider({
+      rpcUrl: 'https://mock.local', contractId: REGISTRY_ID, networkPassphrase: Networks.TESTNET,
+      simulate: async () => values.shift() ?? null,
+    });
+    return (await verifyAttestation({ ...options, provider, curators: [C1, C2], trustedCurators: [C1, C2] })).state;
+  }
+  it('requires readable vetoes and real void or valid attestation alongside a matching vote', async () => {
+    const no = xdr.ScVal.scvBool(false);
+    expect(await verify(xdr.ScVal.scvVoid(), no)).toBe('TRUSTED_ATTESTATION');
+    for (const invalid of [null, xdr.ScVal.scvVoid(), xdr.ScVal.scvU32(0)]) {
+      expect(await verify(good, invalid)).toBe('UNATTESTED_DESCRIPTOR');
+    }
+    const fields = good.type === 'scvMap' ? good.map! : [];
+    for (const invalid of [null, no, xdr.ScVal.scvMap([...fields, fields[2]!]),
+      makeAttestationVal('11', 10), makeAttestationVal(GOOD_SHA, 0)]) {
+      expect(await verify(invalid, no)).toBe('UNATTESTED_DESCRIPTOR');
+    }
+    expect(await verify(null, xdr.ScVal.scvBool(true))).toBe('REVOKED_DESCRIPTOR');
+    expect(await verify(makeAttestationVal(GOOD_SHA, 1, true), null)).toBe('REVOKED_DESCRIPTOR');
   });
 });
