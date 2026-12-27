@@ -6,7 +6,6 @@ import {
   Braces,
   CircleCheck,
   CodeXml,
-  ExternalLink,
   Globe2,
   RefreshCw,
   ShieldAlert,
@@ -31,8 +30,6 @@ import {
 import {
   formatReflectorUsdDisplay,
   formatRiskFlagPlain,
-  shortContractId,
-  stellarExpertContractUrl,
 } from '../lib/display';
 import { parsePanePreview } from '../lib/preview-wire';
 import { AuthTree, Args } from './AuthTree';
@@ -89,13 +86,8 @@ function isFieldInfiniteAllowance(
   if (field.format !== 'amount') return false;
   const rawTrimmed = field.rawValue.trim();
   if (!/^-?\d+$/.test(rawTrimmed)) return false;
-  try {
-    if (!isInfiniteAllowance(BigInt(rawTrimmed))) return false;
-  } catch {
-    return false;
-  }
+  if (!isInfiniteAllowance(BigInt(rawTrimmed))) return false;
   const matchingFlags = riskFlags.filter((f) => f.code === 'INFINITE_ALLOWANCE');
-  if (matchingFlags.length === 0) return false;
   return matchingFlags.some((f) => {
     const flagContract = f.details?.contractId;
     if (typeof flagContract === 'string' && flagContract !== call.contractId) {
@@ -296,7 +288,9 @@ export function PreviewWorkbench({
     : result?.authEntries.map((e) => e.root.invocation);
 
   const skipped = result?.raw.skippedOperations ?? [];
-  const partial = skipped.length > 0 || calls?.some(call => call.mode !== 'described');
+  const partial = skipped.length > 0 || calls?.some(call => call.mode !== 'described') ||
+    result?.authEntries.some(entry => entry.root.invocation.mode !== 'described' ||
+      entry.root.subInvocations.length > 0);
   const verdictTone: 'good' | 'warn' | 'bad' | 'neutral' = isRevokedOrMismatch
     ? 'bad'
     : hasInfiniteAllowance || hasAuthMismatch || partial ? 'warn' : 'neutral';

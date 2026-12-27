@@ -200,17 +200,23 @@ export async function verifyAttestation(
       Promise.resolve().then(() => provider.getAttestation(wasmHash, curator)),
       Promise.resolve().then(() => provider.isHashRevoked(curator, expectedHex)),
     ]);
-    const attestation = record.status === 'fulfilled' ? record.value : null;
+    const value = record.status === 'fulfilled' ? record.value : null;
+    const validRecord = value === null || Boolean(value && value.curator === curator &&
+      typeof value.wasmHash === 'string' && value.wasmHash.toLowerCase() === wasmHash.toLowerCase() &&
+      typeof value.descriptorSha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.descriptorSha256) &&
+      typeof value.uri === 'string' && typeof value.revoked === 'boolean' &&
+      Number.isSafeInteger(value.ledger) && value.ledger > 0);
+    const attestation = validRecord ? value : null;
     const hashRevoked = veto.status === 'fulfilled' && veto.value === true;
     if (trustedSet.has(curator) && (record.status === 'rejected' || veto.status === 'rejected' ||
-        typeof veto.value !== 'boolean' || record.value === undefined)) {
+        typeof veto.value !== 'boolean' || !validRecord)) {
       lookupFailed = true;
       rpcError = record.status === 'rejected' ? record.reason :
         veto.status === 'rejected' ? veto.reason : 'Malformed registry response';
     }
 
     // Permanent revoked-hash blocklist check (M1 RevokedHashKey)
-    if (hashRevoked || attestation?.revoked === true) {
+    if (hashRevoked || value?.revoked === true) {
       if (!trustedSet.has(curator)) continue;
       const result: AttestationVerificationResult = {
         state: 'REVOKED_DESCRIPTOR',

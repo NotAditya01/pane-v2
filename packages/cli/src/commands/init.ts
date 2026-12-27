@@ -112,9 +112,6 @@ function pickAuthInput(inputs: Sep48FunctionInput[]): string | undefined {
   const validAddressInputs = inputs.filter(
     (inp) => inp.type.kind === 'address' && inp.name.length > 0 && inp.name.length <= 30,
   );
-  if (validAddressInputs.length === 0) {
-    return undefined;
-  }
   const preferred = validAddressInputs.find((inp) =>
     AUTH_CANDIDATE_NAMES.has(inp.name.toLowerCase()),
   );
@@ -281,7 +278,7 @@ export async function runInitCommand(
     );
   }
 
-  const sha256 = sha256Utf8Hex(formattedJson).toLowerCase();
+  const sha256 = sha256Utf8Hex(formattedJson);
   const functionCount = Object.keys(descriptor.functions).length;
 
   let outDisplay: string | undefined;

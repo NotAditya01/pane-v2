@@ -465,7 +465,6 @@ export function PaneCard({
         ...style,
       }}
     >
-      {/* Header: status badge, quorum/beacon badges, latestLedger */}
       <header
         className="pane-card__header"
         style={{
@@ -567,7 +566,6 @@ export function PaneCard({
         )}
       </header>
 
-      {/* STATE 1: VERIFIED */}
       {preview.status === 'verified' && (
         <div className="pane-card__body pane-card__body--verified">
           <h3
@@ -610,7 +608,7 @@ export function PaneCard({
             </dl>
           )}
 
-          {Boolean(preview.intent.omittedParameterCount && preview.intent.omittedParameterCount > 0) && (
+          {(preview.intent.omittedParameterCount ?? 0) > 0 && (
             <div style={{ marginTop: 8, fontSize: 12, color: '#475569' }}>
               {preview.intent.omittedParameterCount} parameter(s) omitted from summary — inspect raw details below.
             </div>
@@ -621,7 +619,7 @@ export function PaneCard({
 
           <details
             className="pane-card__raw-details"
-            open={defaultRawExpanded || undefined}
+            open={defaultRawExpanded}
             style={{ marginTop: 12 }}
           >
             <summary
@@ -641,7 +639,6 @@ export function PaneCard({
         </div>
       )}
 
-      {/* STATE 2: UNVERIFIED */}
       {preview.status === 'unverified' && (
         <div className="pane-card__body pane-card__body--unverified">
           <div
@@ -668,7 +665,6 @@ export function PaneCard({
         </div>
       )}
 
-      {/* STATE 3: STALE */}
       {preview.status === 'stale' && (
         <div className="pane-card__body pane-card__body--stale">
           <div
@@ -713,7 +709,6 @@ export function PaneCard({
         </div>
       )}
 
-      {/* STATE 4: INTENT MISMATCH */}
       {preview.status === 'intent_mismatch' && (
         <div className="pane-card__body pane-card__body--intent_mismatch">
           <div
@@ -784,7 +779,6 @@ export function PaneCard({
         </div>
       )}
 
-      {/* STATE 5: REVOKED (raw fallback only) */}
       {preview.status === 'revoked' && (
         <div className="pane-card__body pane-card__body--revoked">
           <div

@@ -132,7 +132,7 @@ export function createSorobanAttestationProvider(
     },
 
     async isHashRevoked(curator: string, descriptorSha256: string): Promise<boolean> {
-      if (!isHex32(descriptorSha256)) return false;
+      if (!isHex32(descriptorSha256)) throw new Error('Invalid revocation digest.');
       const retval = await callReadOnly(
         'is_hash_revoked',
         Address.fromString(curator).toScVal(),

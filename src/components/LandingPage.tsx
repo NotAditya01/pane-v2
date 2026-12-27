@@ -240,7 +240,7 @@ const preview = await buildPreview({
 
 // Render with <PaneCard preview={preview} /> from "@pane/react"
 console.log(preview.status, preview.intent.headline);
-// "verified", "Attest contract descriptor"`;
+// After successful simulation and quorum: "verified", "Attest contract descriptor"`;
 
 export function LandingPage({ sample }: { sample: RegistrySample }) {
   const { SCROLL_STATES, MODE_CONTENT } = sampleContent(sample);

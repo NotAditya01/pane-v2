@@ -712,7 +712,6 @@ describe('Round 2 Security Fixes (H2, H3, H6, H8, H9 + C3, H4, M3, M6, M7)', () 
     const keys205 = Array.from({ length: 205 }, (_, i) => {
       const b = new Uint8Array(32);
       b[0] = i & 0xff;
-      b[1] = (i >> 8) & 0xff;
       return buildContractInstanceLedgerKey(StrKey.encodeContract(b));
     });
     const chunkedRes = await chunkedClient.getLedgerEntries(keys205);

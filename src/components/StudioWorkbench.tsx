@@ -359,7 +359,6 @@ export function StudioWorkbench({ entries, initial, registries }: {
       </div>
 
       <div className="step-stack">
-        {/* Step 1: Choose a contract */}
         <form
           className="panel panel-section"
           onSubmit={(e) => {
@@ -475,7 +474,6 @@ export function StudioWorkbench({ entries, initial, registries }: {
           )}
         </form>
 
-        {/* Step 2: Write the label */}
         <ScrollReveal>
           <section className="panel panel-section">
             <div className="step-header-bar">
@@ -743,7 +741,6 @@ export function StudioWorkbench({ entries, initial, registries }: {
         </section>
         </ScrollReveal>
 
-        {/* Step 3: Publish on Testnet / Mainnet */}
         <ScrollReveal delay={0.04}>
           <section className="panel">
           <div className="panel-section">

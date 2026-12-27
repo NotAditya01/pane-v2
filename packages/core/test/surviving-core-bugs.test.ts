@@ -790,8 +790,8 @@ suite('Surviving v1/v2 Core Bug Regressions', () => {
       const r3 = makeDummyTrustResult('REVOKED_DESCRIPTOR', '3'.repeat(64));
 
       // Expired entry is swept before evicting live entry
-      cache.set('k1', r1, 100, 1000); // expires at 1100
-      cache.set('k2', r2, 1000, 1000); // expires at 2000
+      cache.set('k2', r2, 1000, 1000); // oldest entry is live
+      cache.set('k1', r1, 100, 1000); // newer entry expires first
       cache.set('k3', r3, 1000, 1200); // k1 expired -> swept; k2 survives
       expect(cache.size).toBe(2);
       expect(cache.get('k1', 1200)).toBeNull();

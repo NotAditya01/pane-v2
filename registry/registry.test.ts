@@ -128,6 +128,9 @@ describe('registry/deployments', () => {
           ).toBe(true);
         }
 
+        if (entry.wasmHash && entry.descriptor) {
+          expect(getDescriptorById(entry.descriptor)?.wasm_hashes).toContain(entry.wasmHash);
+        }
         if (entry.wasmHash !== undefined) {
           expect(
             entry.wasmHash,
@@ -168,6 +171,7 @@ describe('registry/index.ts static exports', () => {
       const byFilename = getDescriptorById(`${id}.json`);
       expect(byId).toBeDefined();
       expect(byId).toBe(byFilename);
+      expect(byId).toEqual(JSON.parse(readFileSync(join(DESCRIPTORS_DIR, id + '.json'), 'utf8')));
       expect(byId?.version).toBe(1);
     }
 

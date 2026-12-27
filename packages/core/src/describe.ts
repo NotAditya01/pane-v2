@@ -62,12 +62,9 @@ import {
 const EXPIRY_FIELD_NAMES = new Set(['live_until_ledger', 'expiration_ledger']);
 
 interface ResolvedDescriptorContext {
-  wasmHash: string;
-  rawJson: string;
   fnDescriptor: FunctionDescriptor;
   fnSpec: Sep48FunctionSpec;
   structs: Record<string, Sep48StructSpec>;
-  trust?: AttestationVerificationResult;
 }
 
 function normalizeSep48Spec(spec: Sep48Spec | xdr.ScSpecEntry[] | undefined): Sep48Spec | undefined {
@@ -250,12 +247,9 @@ async function resolveWasmDescriptorContext(
 
   return {
     ctx: {
-      wasmHash,
-      rawJson,
       fnDescriptor,
       fnSpec: sep48FnSpec,
       structs: sep48Spec?.structs ?? {},
-      trust,
     },
     trust,
     sep48FnSpec,

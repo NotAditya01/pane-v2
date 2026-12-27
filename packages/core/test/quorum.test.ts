@@ -271,3 +271,18 @@ it.each([0, 102])('does not count an impossible attestation ledger %i', async le
     registryContractId: REGISTRY_ID, networkPassphrase: Networks.TESTNET, rpcClient }))
     .toMatchObject({ status: 'unverified', indeterminate: true, verifiedCount: 0 });
 });
+
+it('withholds trust on malformed injected evidence or falsy rejection, preserving a paired veto', async () => {
+  const good = { curator: C1, wasmHash: WASM_HASH, descriptorSha256: GOOD_SHA, ledger: 1,
+    uri: 'fixture', revoked: false };
+  for (const veto of [false, true]) {
+    for (const invalid of [() => Promise.reject(null), async () => ({ ...good, curator: C2, ledger: 0 })]) {
+      const result = await verifyAttestation({ wasmHash: WASM_HASH, descriptorSha256: GOOD_SHA,
+        curators: [C1, C2], trustedCurators: [C1, C2], provider: {
+          getAttestation: async (_, curator) => curator === C1 ? good : invalid(),
+          isHashRevoked: async curator => curator === C2 && veto,
+        } });
+      expect(result.state).toBe(veto ? 'REVOKED_DESCRIPTOR' : 'UNATTESTED_DESCRIPTOR');
+    }
+  }
+});

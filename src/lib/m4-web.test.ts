@@ -356,7 +356,6 @@ describe('B-068, B-077, B-010, and 8-descriptor catalog summaries', () => {
     const smallInf = formatReflectorUsdDisplay('12.50', { isInfiniteAllowance: true });
     expect(smallInf.isUnlimited).toBe(true);
     expect(smallInf.headline).toBe('Unlimited ($12.50 · Reflector estimate)');
-    expect(smallInf.headline).not.toContain('10¹⁵');
     expect(smallInf.magnitudeLabel).toBeUndefined();
 
     const negHuge = formatReflectorUsdDisplay('-17011860407795035084058214733738.74');

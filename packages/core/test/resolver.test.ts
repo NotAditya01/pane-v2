@@ -94,6 +94,7 @@ describe('rpc & resolver', () => {
     const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { method: string; params: Record<string, unknown> };
       if (body.method === 'getLedgerEntries') {
+        expect(body.params.keys).toEqual([k1.toXdr('base64')]);
         return new Response(
           JSON.stringify({ jsonrpc: '2.0', id: 1, result: { latestLedger: 123, entries: [] } }),
           { status: 200 },

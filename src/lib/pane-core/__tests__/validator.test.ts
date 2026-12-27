@@ -367,7 +367,7 @@ describe('3-layer descriptor validator', () => {
     const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
 
     it('has pre-seeded canonical ASCII descriptor files', () => {
-      expect(files.length).toBeGreaterThanOrEqual(4);
+      expect(files).toHaveLength(9);
     });
 
     it('every descriptor in registry/descriptors/*.json passes Layer 1 + Layer 2 validation', () => {

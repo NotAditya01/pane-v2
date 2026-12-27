@@ -149,17 +149,7 @@ export function createSorobanRpcClient(
         return { latestLedger: 0, entries: [], byKey: new Map() };
       }
 
-      // Deduplicate base64 keys while preserving order
-      const uniqueBase64: string[] = [];
-      const seen = new Set<string>();
-      for (const key of keys) {
-        const b64 = key.toXdr('base64');
-        if (!seen.has(b64)) {
-          seen.add(b64);
-          uniqueBase64.push(b64);
-        }
-      }
-
+      const uniqueBase64 = [...new Set(keys.map(key => key.toXdr('base64')))];
       const allEntries: RawLedgerEntryResult[] = [];
       const byKey = new Map<string, RawLedgerEntryResult>();
       let latestLedger = 0;

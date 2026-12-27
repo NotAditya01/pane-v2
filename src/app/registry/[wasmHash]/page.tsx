@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { AlertTriangle, ArrowLeft, Braces, CodeXml, Eye, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Braces, CodeXml, Eye } from 'lucide-react';
 import { registry } from '../../../lib/registry-fs';
 import { Status } from '../../../components/RegistryList';
 import { CopyButton } from '../../../components/CopyButton';
@@ -83,13 +83,6 @@ const preview = await buildPreview({
         <div className="panel-section">
           <div className="line mb-3">
             <h2>Verification details</h2>
-            <span className={`status-pill tone-${provenance.tone}`} title={entry.status}>
-              {provenance.tone === 'good' && <ShieldCheck className="icon-xs" aria-hidden="true" />}
-              {provenance.tone === 'warn' && (
-                <AlertTriangle className="icon-xs" aria-hidden="true" />
-              )}
-              <span>{provenance.label}</span>
-            </span>
           </div>
           <p>{provenance.description}</p>
 

@@ -137,6 +137,7 @@ describe('<PaneCard> across all 5 states', () => {
     expect(html).toContain('Swap 100 USDC for XLM');
     expect(html).toContain('Amount In');
     expect(html).toContain('100 USDC');
+    expect(html).toContain('850 XLM');
     expect(html).toContain('2-of-3 Quorum');
     expect(html).toContain('-100 USDC');
     expect(html).toContain('Ledger #900123');
@@ -322,6 +323,16 @@ describe('<PanePreviewModal>', () => {
       <PanePreviewModal preview={makePreview('verified')} onCancel={noop} onConfirm={noop} {...props} />,
     );
     expect(extractConfirmButtonTag(html)).toContain('disabled=""');
+  });
+
+  it('only claims simulation at the successful simulation ledger', () => {
+    const preview = makePreview('verified', {
+      simulation: { ok: true, latestLedger: 900100 } as PanePreview['simulation'],
+    });
+    const html = renderToStaticMarkup(<PanePreviewModal preview={preview} ageSeconds={0}
+      onConfirm={() => {}} onCancel={() => {}} />);
+    expect(html).toContain('Simulated at ledger #900100');
+    expect(html).not.toContain('Simulated at ledger #900123');
   });
 
   it('disables Confirm button while loading', () => {

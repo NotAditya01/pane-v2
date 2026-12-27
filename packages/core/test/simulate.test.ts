@@ -261,5 +261,6 @@ describe('simulateDiff Lie Detector', () => {
     });
 
     expect(diff.unexpectedCalls).toHaveLength(0);
+    expect(diff.authTree[0]).toMatchObject({ functionName: 'approve', isDeclared: true });
   });
 });

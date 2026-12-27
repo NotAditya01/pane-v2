@@ -13,8 +13,6 @@ import {
   AttestationCache,
   authMismatchFreighter2196Flag,
   buildPreview,
-  checkDistantExpiryFlag,
-  checkInfiniteAllowanceFlag,
   decodeXdr,
   formatIntent,
   parseSep48Entries,
@@ -198,7 +196,7 @@ export async function buildDemoPreview(
       },
     };
 
-    const preview = await buildPreview({
+    return buildPreview({
       xdr: txXdr,
       networkPassphrase: Networks.TESTNET,
       rpcClient: fixtureClient,
@@ -206,23 +204,6 @@ export async function buildDemoPreview(
       manifest: descriptorJson,
     });
 
-    const extraWarnings: PaneWarning[] = [];
-    const infFlag = checkInfiniteAllowanceFlag((1n << 127n) - 1n, {
-      contractId: sac,
-      functionName: 'approve',
-      label: 'Allowance',
-    });
-    if (infFlag && !preview.warnings.some((w) => w.code === infFlag.code)) {
-      extraWarnings.push(infFlag);
-    }
-    const expFlag = checkDistantExpiryFlag(5_000_000, 1_000_000);
-    if (expFlag && !preview.warnings.some((w) => w.code === expFlag.code)) {
-      extraWarnings.push(expFlag);
-    }
-    return {
-      ...preview,
-      warnings: [...preview.warnings, ...extraWarnings],
-    };
   }
 
   if (index === 2) {

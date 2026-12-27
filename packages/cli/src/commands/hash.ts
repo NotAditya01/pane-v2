@@ -25,7 +25,7 @@ export interface HashCommandOptions {
  * Computes the canonical §4.3 UTF-8 SHA-256 hex digest of a descriptor document.
  */
 export function computeManifestHash(rawJson: string): string {
-  return sha256Utf8Hex(rawJson).toLowerCase();
+  return sha256Utf8Hex(rawJson);
 }
 
 export async function runHashCommand(

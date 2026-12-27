@@ -87,6 +87,15 @@ describe('cap84 decoder', () => {
       amount: 50_000_000n,
     });
 
+    const account = 'GAMVHCVOOI52NWRB5XZVEP25IDVZ6WZEAD4LEGUOS4C5B4EBVSCXJE74';
+    const selected = decodeToMuxedIdMap(xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('to'), val: Address.fromString(account).toScVal() }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('to_muxed_id'), val: xdr.ScVal.scvU64(9n) }),
+    ]), SAMPLE_CONTRACT_ID);
+    expect(selected?.recipient).toBe(account);
+    expect(selected?.contractId).toBeUndefined();
+    expect(selected?.strkey).toBeUndefined();
+
     const mapBytes = xdr.ScVal.scvMap([
       new xdr.ScMapEntry({
         key: xdr.ScVal.scvSymbol('to_muxed_id'),

@@ -440,9 +440,8 @@ function normalizeDeltaAssetId(sc: BalanceDelta, networkPassphrase: string): str
  * H2: Explicit spending & SAC transfer reconciliation (no heuristic regexes):
  *  - Built-in SAC `transfer(from, to, amount)`: reconciles BOTH expected payer debit AND expected
  *    destination credit amounts (handling self-transfer `from === to` and `amount === 0n` cleanly).
- *  - Custom descriptors: uses explicit `field.role === 'spend'` (or a single unambiguous `amount`
- *    field); if multiple `amount` fields exist without explicit roles, withholds `verified` as
- *    ambiguous (`unreconciled = true`) instead of summing informational fields into the spend cap.
+ *  - Direct SAC burns require exact holder and asset evidence.
+ *  - Custom descriptors only authorize spending through explicit role="spend" fields.
  *  - Aggregates all debits per `(account, normalizedAsset)` before checking bounds.
  *  - Flags unauthorized user (`G...`) debits as `intent_mismatch`, and conservatively withholds
  *    `verified` (`unreconciled = true`) on ambiguous third-party contract (`C...`) pool outflows.
@@ -991,9 +990,10 @@ export async function buildPreview(options: BuildPreviewOptions): Promise<PanePr
   assertPreimageNetwork(raw, networkPassphrase);
   const warnings: PaneWarning[] = [];
 
-  const hasSkippedOperations = Boolean(raw.skippedOperations && raw.skippedOperations.length > 0);
-  if (raw.skippedOperations && raw.skippedOperations.length > 0) {
-    for (const skipped of raw.skippedOperations) {
+  const skippedOperations = raw.skippedOperations ?? [];
+  const hasSkippedOperations = skippedOperations.length > 0;
+  if (hasSkippedOperations) {
+    for (const skipped of skippedOperations) {
       warnings.push({
         code: 'UNSUPPORTED_OPERATION',
         severity: 'HIGH',

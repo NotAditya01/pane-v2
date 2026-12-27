@@ -101,6 +101,13 @@ export async function POST(req: Request) {
       );
     }
 
+    let curators;
+    try {
+      curators = getTrustedCurators(network, true);
+    } catch {
+      return Response.json({ error: 'Invalid trusted curator configuration.' }, { status: 500 });
+    }
+    const registryContractId = getPaneRegistryContractId(network);
     const { passphrase, url } = networks[network];
     const [currentLedger, resolvedManifest] = await Promise.all([
       getLatestLedger(network),
@@ -109,13 +116,7 @@ export async function POST(req: Request) {
         : resolveRegistryManifest(tx, network, url, passphrase),
     ]);
 
-    let curators;
-    try {
-      curators = getTrustedCurators(network, true);
-    } catch {
-      return Response.json({ error: 'Invalid trusted curator configuration.' }, { status: 500 });
-    }
-    const registryContractId = getPaneRegistryContractId(network);
+
 
     const preview = await buildPreview({
       xdr: tx,
