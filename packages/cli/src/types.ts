@@ -35,6 +35,7 @@ export interface ParsedCliArgs {
   network?: string;
   rpcUrl?: string;
   out?: string;
+  force: boolean;
   curators: string[];
   quorum?: number;
   registry?: string;

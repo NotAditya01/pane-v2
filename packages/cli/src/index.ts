@@ -212,6 +212,7 @@ export async function runCli(
             network: parsed.network,
             rpcUrl: parsed.rpcUrl,
             out: parsed.out,
+            force: parsed.force,
             json: parsed.json,
           },
           io,

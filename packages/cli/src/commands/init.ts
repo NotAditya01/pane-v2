@@ -32,6 +32,7 @@ export interface InitCommandOptions {
   network?: string;
   rpcUrl?: string;
   out?: string;
+  force?: boolean;
   json?: boolean;
 }
 
@@ -185,13 +186,13 @@ export async function runInitCommand(
 ): Promise<{ exitCode: ExitCode; report: InitReport }> {
   if (!options.contract) {
     throw new CliUsageError(
-      'Missing required flag --contract <C...>. Usage: pane-check init --contract <C...> --network <testnet|mainnet> [--rpc-url <url>] [--out <file>]',
+      'Missing required flag --contract <C...>. Usage: pane-check init --contract <C...> --network <testnet|mainnet> [--rpc-url <url>] [--out <file> [--force]]',
       'MISSING_CONTRACT',
     );
   }
   if (!options.network) {
     throw new CliUsageError(
-      'Missing required flag --network <testnet|mainnet>. Usage: pane-check init --contract <C...> --network <testnet|mainnet> [--rpc-url <url>] [--out <file>]',
+      'Missing required flag --network <testnet|mainnet>. Usage: pane-check init --contract <C...> --network <testnet|mainnet> [--rpc-url <url>] [--out <file> [--force]]',
       'MISSING_NETWORK',
     );
   }
@@ -252,14 +253,14 @@ export async function runInitCommand(
     expectedWasmHash: resolved.effectiveWasmHash,
   });
 
-  if (!inspection.sep48Spec) {
-    const issueSummary =
-      inspection.issues.length > 0
-        ? `: ${inspection.issues.map((i) => i.message).join('; ')}`
-        : '';
+  if (!inspection.sep48Spec || inspection.issues.length > 0 || !inspection.ok || !inspection.hashVerified) {
+    const issues = inspection.issues.map((i) => `[${i.code}] ${i.message}`).join('; ');
+    const reason = inspection.sep48Spec
+      ? 'Wasm inspection failed'
+      : 'No valid SEP-48 contractspecv0 section found in Wasm';
     throw new CliRuntimeError(
-      `No valid SEP-48 contractspecv0 section found in Wasm ${resolved.effectiveWasmHash}${issueSummary}`,
-      'MISSING_SEP48_SPEC',
+      `${reason} ${resolved.effectiveWasmHash}${issues ? `: ${issues}` : ''}`,
+      inspection.sep48Spec ? 'WASM_INSPECTION_FAILED' : 'MISSING_SEP48_SPEC',
     );
   }
 
@@ -288,7 +289,17 @@ export async function runInitCommand(
     const cwd = io.cwd ?? process.cwd();
     const outAbs = path.resolve(cwd, options.out);
     await mkdir(path.dirname(outAbs), { recursive: true });
-    await writeFile(outAbs, formattedJson, 'utf8');
+    try {
+      await writeFile(outAbs, formattedJson, { flag: options.force ? 'w' : 'wx' });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new CliRuntimeError(
+          `Output file "${options.out}" already exists. Use --force to overwrite it.`,
+          'OUTPUT_EXISTS',
+        );
+      }
+      throw err;
+    }
     outDisplay = options.out;
   }
 

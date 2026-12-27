@@ -34,6 +34,7 @@ const ALLOWED_FLAGS_BY_COMMAND: Record<CommandName, ReadonlySet<string>> = {
     '--network',
     '--rpc-url',
     '--out',
+    '--force',
     '--json',
     '--help',
     '-h',
@@ -54,6 +55,7 @@ const VALUE_FLAGS = new Set([
 ]);
 
 const BOOLEAN_FLAGS = new Set([
+  '--force',
   '--json',
   '--strict',
   '--help',
@@ -134,6 +136,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     positionals: [],
     json: false,
     strict: false,
+    force: false,
     help: false,
     version: false,
     curators: [],
@@ -170,6 +173,9 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
         }
         seenFlags.push(flag);
         switch (flag) {
+          case '--force':
+            parsed.force = true;
+            break;
           case '--json':
             parsed.json = true;
             break;
@@ -300,6 +306,7 @@ export function formatHelpText(command?: CommandName): string {
         '  --network <name>             Network: testnet, mainnet, public, futurenet, standalone (required)',
         '  --rpc-url <url>              Custom Soroban RPC endpoint URL',
         '  --out <file>                 Write generated descriptor JSON to file instead of stdout',
+        '  --force                      Overwrite an existing --out file',
         '  --json                       Emit structured JSON summary (with --out) or error output',
         '  -h, --help                   Show help for init',
       ].join('\n');

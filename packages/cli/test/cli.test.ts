@@ -73,6 +73,10 @@ describe('pane-check CLI', () => {
       expect(verifyHelp.exitCode).toBe(0);
       expect(verifyHelp.stdout).toContain('--contract');
       expect(verifyHelp.stdout).toContain('--curator');
+
+      const initHelp = await runCli(['init', '--help'], { cwd: REPO_ROOT });
+      expect(initHelp.stdout).toContain('--force');
+      expect((await runCli(['validate', '--force'])).stderr).toContain('UNSUPPORTED_FLAG');
     });
 
     it('prints version and exits 0 for --version', async () => {
@@ -476,7 +480,7 @@ describe('pane-check CLI', () => {
       expect(badNetwork.exitCode).toBe(2);
     });
 
-    it('generates a starter descriptor passing validateDescriptor() to stdout and --out', async () => {
+    function mockInit() {
       const mockSpec: Sep48Spec = {
         functions: [
           {
@@ -520,9 +524,59 @@ describe('pane-check CLI', () => {
         })),
       };
 
+      return { mockSpec, deps };
+    }
+
+    const initArgs = ['init', '--contract', VALID_CONTRACT_ID, '--network', 'testnet'];
+
+    it.each(['WASM_HASH_MISMATCH', 'SPEC_MALFORMED'] as const)(
+      'rejects %s even with a partial spec and --force',
+      async (code) => {
+        const { deps } = mockInit();
+        const out = path.join(tmpDir, 'starter.json');
+        await writeFile(out, 'original');
+        const result = await runCli([...initArgs, '--out', out, '--force', '--json'], {
+          cwd: tmpDir,
+          deps: {
+            ...deps,
+            inspectWasm: () => ({
+              ...deps.inspectWasm(),
+              ok: false,
+              hashVerified: code !== 'WASM_HASH_MISMATCH',
+              issues: [{ code, message: 'Invalid Wasm' }],
+            }),
+          },
+        });
+        expect(result.exitCode).toBe(2);
+        expect(JSON.parse(result.stdout).error).toMatchObject({
+          code: 'WASM_INSPECTION_FAILED',
+          message: expect.stringContaining(code),
+        });
+        expect(await readFile(out, 'utf8')).toBe('original');
+      },
+    );
+
+    it('preserves an existing output file unless --force is supplied', async () => {
+      const { deps, mockSpec } = mockInit();
+      const args = [...initArgs, '--out', 'starter.json'];
+      const out = path.join(tmpDir, 'starter.json');
+      await writeFile(out, 'original');
+      const refused = await runCli(args, { cwd: tmpDir, deps });
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stderr).toContain('OUTPUT_EXISTS');
+      expect(refused.stderr).toContain('--force');
+      expect(await readFile(out, 'utf8')).toBe('original');
+
+      const forced = await runCli([...args, '--force'], { cwd: tmpDir, deps });
+      expect(forced.exitCode).toBe(0);
+      expect(validateDescriptor(await readFile(out, 'utf8'), mockSpec).valid).toBe(true);
+    });
+
+    it('generates a starter descriptor passing validateDescriptor() to stdout and --out', async () => {
+      const { mockSpec, deps } = mockInit();
       // Stdout mode
       const stdoutRes = await runCli(
-        ['init', '--contract', VALID_CONTRACT_ID, '--network', 'testnet'],
+        initArgs,
         { cwd: tmpDir, deps },
       );
       expect(stdoutRes.exitCode).toBe(0);
@@ -536,16 +590,7 @@ describe('pane-check CLI', () => {
       // --out mode + --json summary
       const outPath = path.join(tmpDir, 'nested', 'starter.json');
       const fileRes = await runCli(
-        [
-          'init',
-          '--contract',
-          VALID_CONTRACT_ID,
-          '--network',
-          'testnet',
-          '--out',
-          outPath,
-          '--json',
-        ],
+        [...initArgs, '--out', outPath, '--json'],
         { cwd: tmpDir, deps },
       );
       expect(fileRes.exitCode).toBe(0);

@@ -34,7 +34,12 @@ runs:
         STRICT: ${{ inputs.strict }}
         REPORT_PATH: ${{ inputs.report-path }}
       run: |
-        set -uo pipefail
+        set -euo pipefail
+        if [ ! -f packages/cli/dist/cli.js ]; then
+          echo "::error::Missing packages/cli/dist/cli.js. Run npm run build -w @pane/core and npm run build -w pane-check first."
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
         mkdir -p "$(dirname "$REPORT_PATH")"
 
         # Disable shell glob expansion so pane-check resolves patterns consistently (including **)
@@ -47,21 +52,13 @@ runs:
           ARGS+=(--strict)
         fi
 
-        set +e
-        if [ -f "packages/cli/dist/cli.js" ]; then
-          node packages/cli/dist/cli.js "${ARGS[@]}" > "$REPORT_PATH"
-          EXIT_CODE=$?
-        else
-          npx --yes pane-check "${ARGS[@]}" > "$REPORT_PATH"
-          EXIT_CODE=$?
-        fi
-        set -e
-
+        EXIT_CODE=0
+        node packages/cli/dist/cli.js "${ARGS[@]}" > "$REPORT_PATH" || EXIT_CODE=$?
         echo "exit-code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
 
     - name: Upload pane-check report artifact
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: pane-check-report
         path: ${{ inputs.report-path }}
