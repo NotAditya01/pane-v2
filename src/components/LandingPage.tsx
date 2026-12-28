@@ -5,7 +5,10 @@ import Link from 'next/link';
 import {
   ArrowRight,
   ArrowUpRight,
+  ArrowLeftRight,
   CodeXml,
+  Coins,
+  UserRoundCheck,
   ExternalLink,
   FileText,
   Fingerprint,
@@ -234,6 +237,19 @@ const preview = await buildPreview({
 console.log(preview.status, preview.intent.headline);
 // After successful simulation and quorum: "verified", "Attest contract descriptor"`;
 
+function WindowTitle({ title }: { title: string }) {
+  return (
+    <div className="request-titlebar">
+      <span aria-hidden="true" />
+      {title}
+    </div>
+  );
+}
+
+function DemoOrigin() {
+  return <span className="request-origin">soroban-dapp.example · Testnet</span>;
+}
+
 export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: string; sample: RegistrySample; registryId?: string }) {
   const { SCROLL_STATES, MODE_CONTENT } = sampleContent(sample);
   const sampleRawXdr = sample.xdr;
@@ -281,49 +297,119 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
     <>
       <section className="landing-hero" data-enter>
         <div className="landing-hero-inner">
-          <h1 className="landing-h1">Review Stellar transactions before you sign.</h1>
+          <h1 className="landing-h1">See what you’re signing on Stellar.</h1>
           <p className="landing-subtitle">
-            Pane decodes Soroban calls and flags requests that differ from what the app declared.
+            Pane checks whether the wallet authorization matches the Soroban call the app declared.
           </p>
-          <SegmentedControl
-            options={[
-              { id: 'blocked', label: 'Hidden extra action', dotTone: 'bad' },
-              { id: 'verified', label: 'Verified call', dotTone: 'good' },
-            ]}
-            value={scenario}
-            onChange={setScenario}
-            ariaLabel="Testnet signing example"
-          />
-          <p className="demo-note">Simulated Testnet fixture · Mock registry · No signature</p>
+          <div className="demo-controls">
+            <SegmentedControl
+              options={[
+                { id: 'blocked', label: 'Hidden extra action · Blocked', dotTone: 'bad' },
+                { id: 'verified', label: 'Verified call · Approved', dotTone: 'good' },
+              ]}
+              value={scenario}
+              onChange={setScenario}
+              ariaLabel="Testnet signing example"
+            />
+            <span className="demo-note">Testnet fixture · Mock registry · Dry run only</span>
+            <Link className="inline-link" href={blocked ? '/preview?demo=2' : '/preview?demo=0'}>
+              Open in Preview <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+
           <div className="signing-stage">
-            <div className="wallet-request">
-              <h2><Wallet size={20} /> Your wallet shows this</h2>
-              <span>Transaction XDR</span>
-              <code>
-                {request.slice(0, 56)}<span>{request.slice(56, 104)}…{request.slice(-264, -128)}</span>…
-              </code>
-              <div className="mock-actions" aria-hidden="true"><span>Reject</span><span>Confirm</span></div>
-            </div>
-            <div className="same-call"><span>Same Soroban transaction</span></div>
-            <div className="decoded-request" aria-live="polite">
-              <h2><VerdictIcon size={20} /> Pane v2 shows this</h2>
-              <p className="compare-intent-sentence">Register a contract descriptor</p>
-              <div className={`decision tone-${blocked ? 'bad' : 'good'}`}>
-                <strong>{blocked ? 'Blocked · Intent mismatch' : 'Approved · Verified call'}</strong>
-                {blocked
-                  ? 'The app names one curator. Simulation shows a registration request for another.'
-                  : 'The curator matches the request and the registry confirms the Wasm label.'}
+            <div className="request-half">
+              <h2>Your wallet shows this</h2>
+              <div className="request-window wallet-request">
+                <WindowTitle title="Wallet" />
+                <div className="request-toolbar">
+                  <Wallet size={21} aria-hidden="true" />
+                  <span className="request-account">
+                    Account 1 <code title={sample.curator}>{shortContractId(sample.curator)}</code>
+                  </span>
+                </div>
+                <div className="request-content">
+                  <DemoOrigin />
+                  <h3>Transaction request</h3>
+                  <div className="request-data">
+                    <div>Data <span>Soroban XDR</span></div>
+                    <code key={scenario} tabIndex={0} aria-label="Raw transaction XDR">{request}</code>
+                  </div>
+                </div>
+                <div className="request-actions" aria-label="Example wallet controls" role="group">
+                  <button type="button" disabled>Reject</button>
+                  <button type="button" disabled>Confirm</button>
+                </div>
               </div>
-              <dl>
-                <div><dt>Contract</dt><dd>{shortContractId(sample.contractId)}</dd></div>
-                <div><dt>Wasm {blocked ? '· Unverified' : '· Verified'}</dt><dd>{shortWasmHash(sample.wasmHash)}</dd></div>
-                <div><dt>Simulated balances</dt><dd>No changes shown</dd></div>
-                <div><dt>Fee bid</dt><dd>{sample.fee} stroops</dd></div>
-              </dl>
-              <Link className="primary" href={blocked ? '/preview?demo=2' : '/preview?demo=0'}>
-                {blocked ? 'Inspect blocked call' : 'Try simulated approval'}
-                <ArrowRight className="icon-sm btn-arrow" aria-hidden="true" />
-              </Link>
+            </div>
+
+            <div className="same-request"><span>Same request</span></div>
+
+            <div className="request-half">
+              <h2>Pane v2 shows this</h2>
+              <div className="request-window decoded-request" data-blocked={blocked} aria-live="polite">
+                <WindowTitle title="Pane v2" />
+                <div className="request-toolbar">
+                  <strong>
+                    <svg width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="currentColor" className="brand-mark" aria-hidden="true">
+                      <rect x="2.25" y="2.25" width="23.5" height="23.5" rx="5.75" strokeWidth="2.25" />
+                      <path d="M13 3v22m0-11h12" strokeWidth="2.1" />
+                    </svg>
+                    Pane v2
+                  </strong>
+                  <DemoOrigin />
+                </div>
+                <div className="request-content">
+                  <div className="request-panel">
+                    <h3>Effects &amp; intent</h3>
+                    <dl className="request-effects">
+                      <div>
+                        <dt><CodeXml aria-hidden="true" />Call</dt>
+                        <dd>Register descriptor</dd>
+                      </div>
+                      <div className="curator-check">
+                        <dt><UserRoundCheck aria-hidden="true" />Curator</dt>
+                        <dd>{blocked ? 'Different curator authorized' : 'Authorization matches'}</dd>
+                      </div>
+                      <div>
+                        <dt><ArrowLeftRight aria-hidden="true" />Balances</dt>
+                        <dd>No changes shown</dd>
+                      </div>
+                      <div>
+                        <dt><Coins aria-hidden="true" />Fee bid</dt>
+                        <dd>{sample.fee} stroops</dd>
+                      </div>
+                    </dl>
+                  </div>
+                  <div className="request-panel">
+                    <h3>Security</h3>
+                    <dl className="request-security">
+                      <div>
+                        <dt>Contract</dt>
+                        <dd><code title={sample.contractId}>{shortContractId(sample.contractId)}</code></dd>
+                      </div>
+                      <div>
+                        <dt>Attestation</dt>
+                        <dd>{blocked ? 'Unverified' : '1 of 1 verified'}</dd>
+                      </div>
+                      <div>
+                        <dt>Wasm hash</dt>
+                        <dd><code title={sample.wasmHash}>{shortWasmHash(sample.wasmHash)}</code></dd>
+                      </div>
+                    </dl>
+                    <div className="request-verdict">
+                      <VerdictIcon size={18} aria-hidden="true" />
+                      {blocked
+                        ? 'Hidden authorization mismatch — signing blocked'
+                        : 'Curator quorum verified — safe to review'}
+                    </div>
+                  </div>
+                </div>
+                <div className="request-actions" aria-label="Simulated decision" role="group">
+                  <button type="button" disabled>{blocked ? 'Approve anyway' : 'Cancel'}</button>
+                  <button type="button" disabled>{blocked ? 'Reject' : 'Approve'}</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
