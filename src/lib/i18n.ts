@@ -15,7 +15,7 @@ const translations: Record<string, [string, string]> = {
     'Detecta gasto abierto de USDC',
     'Sınırsız USDC harcamasını işaretler',
   ],
-  'Authorization mismatch': ['Autorización diferente', 'Yetkilendirme uyuşmazlığı'],
+  'Hidden extra action': ['Acción adicional oculta', 'Gizli ek işlem'],
   'The authorized curator differs from the call': [
     'El curador autorizado difiere del indicado en la llamada',
     'Yetkilendirilen küratör çağrıdakinden farklı',
@@ -61,10 +61,8 @@ const translations: Record<string, [string, string]> = {
   'Hidden action mismatch': ['Acción oculta no coincide', 'Gizli işlem uyuşmazlığı'],
   'Risk checks': ['Controles de riesgo', 'Risk kontrolleri'],
   'No risks flagged': ['Sin riesgos detectados', 'Risk işaretlenmedi'],
-  'View raw XDR & auth tree': [
-    'Ver XDR sin procesar y árbol de autorización',
-    'Ham XDR ve yetkilendirme ağacını göster',
-  ],
+  'Paste or inspect raw XDR': ['Pegar o inspeccionar XDR sin procesar', 'Ham XDR yapıştır veya incele'],
+  'Descriptor JSON (optional)': ['Descriptor JSON (opcional)', 'Tanımlayıcı JSON (isteğe bağlı)'],
   'Paste your own transaction XDR': [
     'Pega tu propia transacción XDR',
     'Kendi işlem XDR verinizi yapıştırın',

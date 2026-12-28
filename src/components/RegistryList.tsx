@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   Braces,
   CheckCircle2,
-  FileJson,
   ShieldCheck,
 } from 'lucide-react';
 import type { Entry } from '../lib/registry-fs';
@@ -14,7 +13,8 @@ import {
   shortWasmHash,
 } from '../lib/display';
 import { CopyButton } from './CopyButton';
-import { ScrollReveal } from './ui/scroll-reveal';
+import { CatalogFilter } from './CatalogFilter';
+import testnet from '../../registry/deployments/testnet.json';
 
 export function Status({ entry: e }: { entry: Entry }) {
   const provenance = formatPlainProvenanceStatus(e.status);
@@ -33,49 +33,69 @@ export function Status({ entry: e }: { entry: Entry }) {
   );
 }
 
-export function RegistryList({ entries }: { entries: Entry[] }) {
-  return (
-    <ScrollReveal>
-      <div className="panel">
-        {entries.map((e) => (
-        <div className="registry-row" key={e.wasmHash}>
-          <div className="registry-row-main">
-            <Link className="registry-row-title" href={`/registry/${e.wasmHash}`}>
-              <FileJson className="icon-sm text-[var(--accent-ink)]" aria-hidden="true" />
-              <span>{e.name}</span>
-            </Link>
-            <p className="registry-row-summary">{getContractPlainSummary(e.file)}</p>
-            <div className="registry-hash-line">
-              <span>Wasm hash:</span>
-              <code className="mono" title={e.wasmHash}>
-                {shortWasmHash(e.wasmHash)}
-              </code>
-              <CopyButton value={e.wasmHash} label={`Copy Wasm hash for ${e.name}`} />
-            </div>
-          </div>
+// Pin the two documented Testnet attestations to the exact bundled bytes.
+// A deployment alone (including the old registry) is not an attestation.
+const attestedDigests: Record<string, string> = {
+  'pane-registry-v2.json': '377dfd06a21323660bdc7dc2e77bc3cab2b3e8e600551fe56c379d2d6e3f9627',
+  'trustless-work-escrow.json': '66c3ac622a2e39ec452fb5205a60ba66e67de678c512f6afffa23fdc986eee44',
+};
 
-          <div className="registry-row-side">
-            <Status entry={e} />
-            <Link
-              className="secondary"
-              href={`/studio?hash=${e.wasmHash}`}
-              aria-label={`Edit ${e.name} in builder`}
-            >
-              <Braces className="icon-xs" aria-hidden="true" />
-              <span>Builder</span>
-            </Link>
-            <Link
-              className="secondary"
-              href={`/registry/${e.wasmHash}`}
-              aria-label={`Inspect ${e.name}`}
-            >
-              <span>Details</span>
-              <ArrowUpRight className="icon-xs" aria-hidden="true" />
-            </Link>
-          </div>
-        </div>
-      ))}
-      </div>
-    </ScrollReveal>
+export function RegistryList({ entries }: { entries: Entry[] }) {
+  const rows = entries.map(entry => {
+    const deployed = testnet.deployments.some(d =>
+      d.descriptor === entry.file && d.wasmHash === entry.wasmHash);
+    const attested = deployed && attestedDigests[entry.file] === entry.descriptor_sha256;
+    const network = deployed ? 'Testnet' : entry.status.includes('mainnet') ? 'Mainnet' : 'Unspecified';
+    const functions = entry.layer2 ? Object.keys(JSON.parse(entry.json).functions ?? {}) : [];
+    return { entry, network, functions, attested };
+  }).sort((a, b) => Number(b.attested) - Number(a.attested));
+
+  return (
+    <CatalogFilter>
+      <table className="catalog">
+        <thead>
+          <tr>
+            <th>Contract / Protocol</th>
+            <th>Network</th>
+            <th>Functions</th>
+            <th>Attestation status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ entry, network, functions, attested }) => (
+            <tr key={entry.wasmHash || entry.file} data-attested={attested}>
+              <th scope="row">
+                <span className="registry-row-title">{entry.name}</span>
+                <p className="registry-row-summary">{getContractPlainSummary(entry.file)}</p>
+                <div className="registry-hash-line">
+                  Wasm <code title={entry.wasmHash}>{shortWasmHash(entry.wasmHash)}</code>
+                  <CopyButton value={entry.wasmHash} label={`Copy Wasm hash for ${entry.name}`} />
+                </div>
+              </th>
+              <td data-label="Network">{network}</td>
+              <td data-label="Functions"><code>{functions.join(', ') || 'None'}</code></td>
+              <td data-label="Status">
+                <span className={`status-pill tone-${attested ? 'good' : 'neutral'}`}>
+                  {attested && <ShieldCheck className="icon-xs" aria-hidden="true" />}
+                  {attested ? 'Attested on Testnet' : 'Reference only'}
+                </span>
+                <small>{entry.layer2 ? formatPlainProvenanceStatus(entry.status).label : 'Invalid file'}</small>
+              </td>
+              <td>
+                <div className="flex gap-2">
+                  <Link className="secondary" href={`/registry/${entry.wasmHash}`} aria-label={`Inspect ${entry.name}`}>
+                    Details <ArrowUpRight className="icon-xs" aria-hidden="true" />
+                  </Link>
+                  <Link className="secondary" href={`/studio?hash=${entry.wasmHash}`} aria-label={`Edit ${entry.name} in builder`}>
+                    <Braces className="icon-sm" aria-hidden="true" />
+                  </Link>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </CatalogFilter>
   );
 }

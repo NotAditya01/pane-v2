@@ -41,22 +41,21 @@ import {
   type SegmentedOption,
 } from './ui/animated-background';
 import { Disclosure, DisclosureContent, DisclosureTrigger } from './ui/disclosure';
-import { ScrollReveal } from './ui/scroll-reveal';
 
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 type ViewMode = 'plain' | 'v2';
 
 const viewModeOptions: readonly SegmentedOption<ViewMode>[] = [
-  { id: 'plain', label: 'Plain-English view' },
   { id: 'v2', label: 'v2 Clear-Signing Card' },
+  { id: 'plain', label: 'Plain-English view' },
 ];
 const viewModeOrder = viewModeOptions.map(option => option.id);
 
 const presets = [
   ['Verified contract call', 'Active, verified label', 'good'],
   ['Unlimited token access', 'Flags open-ended USDC spending', 'warn'],
-  ['Authorization mismatch', 'The authorized curator differs from the call', 'warn'],
+  ['Hidden extra action', 'The authorized curator differs from the call', 'warn'],
   ['Revoked label demo', 'Simulates pulling a label live', 'bad'],
 ] as const;
 
@@ -107,7 +106,7 @@ export function PreviewWorkbench({
   const prefersReducedMotion = useReducedMotion() ?? false;
   const safeInitial = initialDemo >= 0 && initialDemo < demos.length ? initialDemo : 0;
   const [lang, setLang] = useState<Lang>('EN');
-  const [viewMode, setViewMode] = useState<ViewMode>('plain');
+  const [viewMode, setViewMode] = useState<ViewMode>('v2');
   const t = (s: string) => translate(lang, s);
   const [tx, setTx] = useState(demos[safeInitial]!);
   const [network, setNetwork] = useState<'testnet' | 'mainnet'>('testnet');
@@ -118,6 +117,7 @@ export function PreviewWorkbench({
   const [v2Error, setV2Error] = useState('');
   const [busy, setBusy] = useState(false);
   const [v2Busy, setV2Busy] = useState(false);
+  const [descriptor, setDescriptor] = useState('');
   const [rawOpen, setRawOpen] = useState(false);
 
   const [gatePreview, setGatePreview] = useState<PanePreview | null>(null);
@@ -129,7 +129,7 @@ export function PreviewWorkbench({
   const selected = network === 'testnet' ? demos.indexOf(tx.replace(/\s/g, '')) : -1;
   const resultKey = `${selected}-${network}-${revoked}-${result?.trust?.state ?? 'none'}-${getResultKey(result)}`;
 
-  const gateInput = JSON.stringify([tx, network, revoked]);
+  const gateInput = JSON.stringify([tx, network, revoked, descriptor]);
   const currentPreview = v2Result?.input === gateInput && v2Result.id === v2Current.current &&
     !v2Error && !v2Busy ? v2Result.preview : null;
 
@@ -147,7 +147,7 @@ export function PreviewWorkbench({
     setGatePreview(null);
   }
 
-  async function runV1(txXdr: string, net: 'testnet' | 'mainnet', skipCache = false, demoRevoked = false) {
+  async function runV1(txXdr: string, net: 'testnet' | 'mainnet', skipCache = false, demoRevoked = false, json = descriptor) {
     const id = ++current.current;
     setBusy(true);
     setError('');
@@ -155,7 +155,7 @@ export function PreviewWorkbench({
       const response = await fetch('/api/describe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ txXdr, network: net, skipCache, demoRevoked }),
+        body: JSON.stringify({ txXdr, network: net, skipCache, demoRevoked, descriptorJson: json || undefined }),
       });
       const data = await response.json();
       if (current.current === id) {
@@ -175,7 +175,7 @@ export function PreviewWorkbench({
     }
   }
 
-  async function runV2(txXdr: string, net: 'testnet' | 'mainnet', demoRevoked = false) {
+  async function runV2(txXdr: string, net: 'testnet' | 'mainnet', demoRevoked = false, json = descriptor) {
     const id = ++v2Current.current;
     setV2Result(undefined);
     setGatePreview(null);
@@ -186,14 +186,14 @@ export function PreviewWorkbench({
       const response = await fetch('/api/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ txXdr, network: net, demoRevoked }),
+        body: JSON.stringify({ txXdr, network: net, demoRevoked, descriptorJson: json || undefined }),
       });
       const text = await response.text();
       if (v2Current.current === id) {
         if (response.ok) {
           setV2Result({
             ...parsePanePreview<V2Envelope>(text),
-            id, input: JSON.stringify([txXdr, net, demoRevoked]),
+            id, input: JSON.stringify([txXdr, net, demoRevoked, json]),
           });
         } else {
           setV2Result(undefined);
@@ -223,11 +223,12 @@ export function PreviewWorkbench({
     skipCache = false,
     demoRevoked = false,
     includeV2 = viewMode === 'v2',
+    json = descriptor,
   ) {
     setGateOutcome(null);
-    void runV1(txXdr, net, skipCache, demoRevoked);
+    void runV1(txXdr, net, skipCache, demoRevoked, json);
     if (includeV2) {
-      void runV2(txXdr, net, demoRevoked);
+      void runV2(txXdr, net, demoRevoked, json);
     } else {
       v2Current.current++;
       setV2Result(undefined);
@@ -241,11 +242,9 @@ export function PreviewWorkbench({
     reset();
     setTx(nextTx);
     setNetwork('testnet');
-    setRevoked(false);
-    void runV1(nextTx, 'testnet', false, false);
-    if (viewMode === 'v2') {
-      void runV2(nextTx, 'testnet', false);
-    }
+    setDescriptor('');
+    setRawOpen(false);
+    runAll(nextTx, 'testnet', false, false, viewMode === 'v2', '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demos, safeInitial]);
 
@@ -306,7 +305,7 @@ export function PreviewWorkbench({
           : t('What this transaction does');
 
   return (
-    <div className="page-wrap" lang={lang.toLowerCase()}>
+    <div className="page-wrap preview-page" lang={lang.toLowerCase()}>
       <div className="page-header">
         <div>
           <h1>{t('Transaction preview')}</h1>
@@ -365,7 +364,8 @@ export function PreviewWorkbench({
               setNetwork('testnet');
               setTx(demos[i]!);
               setRawOpen(false);
-              runAll(demos[i]!, 'testnet', true, false);
+              setDescriptor('');
+              runAll(demos[i]!, 'testnet', true, false, viewMode === 'v2', '');
             }}
           >
             <span className={`scenario-dot scenario-dot-${tone}`} aria-hidden="true" />
@@ -377,9 +377,141 @@ export function PreviewWorkbench({
         ))}
       </div>
 
-      {/* Primary Answer First: Signing Sheet */}
-      <ScrollReveal>
-        <div className="panel" aria-live="polite">
+      <div className="panel preview-sheet">
+        {/* Progressive Disclosure: Raw XDR input, decoded ScVal args & Auth tree */}
+        <Disclosure open={rawOpen} onOpenChange={setRawOpen}>
+          <DisclosureTrigger>
+            <CodeXml className="icon-sm text-[var(--accent-ink)]" aria-hidden="true" />
+            <span>{t('Paste or inspect raw XDR')}</span>
+          </DisclosureTrigger>
+          <DisclosureContent>
+            <div className="grid gap-6">
+              <div>
+                <div className="line mb-2">
+                  <label htmlFor="tx-xdr-input" className="section-heading">
+                    <CodeXml className="icon-sm" aria-hidden="true" />
+                    <span>{t('Transaction XDR')}</span>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <CopyButton value={tx} label="Copy XDR" />
+                    <button
+                      type="button"
+                      className="copy"
+                      aria-label="Clear XDR"
+                      title="Clear XDR"
+                      onClick={() => {
+                        reset();
+                        setTx('');
+                      }}
+                    >
+                      <Trash2 className="icon-xs" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <textarea
+                  id="tx-xdr-input"
+                  className="code-textarea h-36"
+                  placeholder="Paste base64 Stellar transaction XDR (Tx v0, v1, FeeBump, or SEP-43)"
+                  value={tx}
+                  spellCheck={false}
+                  onChange={(e) => {
+                    reset();
+                    setTx(e.target.value);
+                  }}
+                />
+
+                <label className="section-heading mt-3" htmlFor="custom-descriptor">
+                  {t('Descriptor JSON (optional)')}
+                </label>
+                <textarea
+                  id="custom-descriptor"
+                  className="code-textarea h-24"
+                  value={descriptor}
+                  spellCheck={false}
+                  onChange={(event) => {
+                    reset();
+                    setDescriptor(event.target.value);
+                  }}
+                />
+                <div className="line mt-3">
+                  <span className="text-[14px] text-[var(--muted)]">
+                    Supports Tx v0, Tx v1, FeeBump, and SEP-43 payloads.
+                  </span>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!tx.trim() || busy || v2Busy}
+                    onClick={() => runAll(tx, network, true, revoked)}
+                  >
+                    <span>{t('Preview transaction')}</span>
+                    <ArrowRight className="icon-sm btn-arrow" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {result && (
+                <>
+                  <div className="pt-5 border-t border-[var(--border)]">
+                    <span className="section-heading mb-2">
+                      <Braces className="icon-sm" aria-hidden="true" />
+                      <span>{t('Raw arguments & source')}</span>
+                    </span>
+
+                    <div className="mt-2">
+                      <div className="raw-row">
+                        <span className="field-label">{t('Envelope')}</span>
+                        <code className="field-value">{result.envelopeKind}</code>
+                      </div>
+                      {result.sourceAccount && (
+                        <div className="raw-row">
+                          <span className="field-label">{t('Source')}</span>
+                          <code className="field-value">{result.sourceAccount}</code>
+                        </div>
+                      )}
+                      {result.feeSourceAccount && (
+                        <div className="raw-row">
+                          <span className="field-label">{t('Fee source')}</span>
+                          <code className="field-value">{result.feeSourceAccount}</code>
+                        </div>
+                      )}
+                      {calls?.map((call, i) => (
+                        <div key={i} className="mt-3">
+                          {result.raw.operations[i]?.operationSource && (
+                            <div className="raw-row">
+                              <span className="field-label">{t('Op source')}</span>
+                              <code className="field-value">
+                                {result.raw.operations[i]?.effectiveSource}
+                              </code>
+                            </div>
+                          )}
+                          <div className="raw-row">
+                            <span className="field-label">{t('Contract')}</span>
+                            <code className="field-value">{call.contractId}</code>
+                          </div>
+                          <div className="raw-row">
+                            <span className="field-label">{t('Function')}</span>
+                            <code className="field-value">{call.functionName}</code>
+                          </div>
+                          <Args args={call.rawArgs} />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-5 border-t border-[var(--border)]">
+                    <AuthTree
+                      entries={result.authEntries}
+                      title={t('Authorization tree')}
+                      emptyLabel={t('No authorization entries')}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          </DisclosureContent>
+        </Disclosure>
+        <div aria-live="polite">
           <SegmentedPanel activeKey={viewMode} order={viewModeOrder}>
             {viewMode === 'v2' ? (
               <div className="panel-section">
@@ -428,10 +560,15 @@ export function PreviewWorkbench({
                 {v2Busy && !v2Result ? (
                   <p>{t('Decoding transaction…')}</p>
                 ) : v2Result ? (
-                  <div className="grid gap-4">
+                  <div className="grid min-w-0 gap-4">
+                    {hasInfiniteAllowance && (
+                      <div className="risk-notice tone-warn mt-0">
+                        <TriangleAlert className="icon-sm" aria-hidden="true" />
+                        <strong>{t('Unlimited spending permission')}</strong>
+                      </div>
+                    )}
                     <PaneCard preview={v2Result.preview} />
-
-                    <div className="line pt-2 border-t border-[var(--border)]">
+                    <div className="line">
                       <div className="flex items-center gap-2 flex-wrap">
                         <button
                           type="button"
@@ -757,145 +894,14 @@ export function PreviewWorkbench({
                         <span>{t('Refresh on-chain status')}</span>
                       </button>
 
-                      {!rawOpen && (
-                        <button
-                          type="button"
-                          className="inline-link"
-                          onClick={() => setRawOpen(true)}
-                        >
-                          <span>{t('Paste your own transaction XDR')}</span>
-                          <ArrowRight className="icon-xs" aria-hidden="true" />
-                        </button>
-                      )}
                     </div>
                   </div>
                 )}
               </SegmentedPanel>
             )}
           </SegmentedPanel>
-
-          {/* Progressive Disclosure: Raw XDR input, decoded ScVal args & Auth tree */}
-          <Disclosure open={rawOpen} onOpenChange={setRawOpen}>
-            <DisclosureTrigger>
-              <CodeXml className="icon-sm text-[var(--accent-ink)]" aria-hidden="true" />
-              <span>{t('View raw XDR & auth tree')}</span>
-            </DisclosureTrigger>
-            <DisclosureContent>
-              <div className="grid gap-6">
-                <div>
-                  <div className="line mb-2">
-                    <label htmlFor="tx-xdr-input" className="section-heading">
-                      <CodeXml className="icon-sm" aria-hidden="true" />
-                      <span>{t('Transaction XDR')}</span>
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <CopyButton value={tx} label="Copy XDR" />
-                      <button
-                        type="button"
-                        className="copy"
-                        aria-label="Clear XDR"
-                        title="Clear XDR"
-                        onClick={() => {
-                          reset();
-                          setTx('');
-                        }}
-                      >
-                        <Trash2 className="icon-xs" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <textarea
-                    id="tx-xdr-input"
-                    className="code-textarea h-36"
-                    placeholder="Paste base64 Stellar transaction XDR (Tx v0, v1, FeeBump, or SEP-43)"
-                    value={tx}
-                    spellCheck={false}
-                    onChange={(e) => {
-                      reset();
-                      setTx(e.target.value);
-                    }}
-                  />
-
-                  <div className="line mt-3">
-                    <span className="text-[14px] text-[var(--muted)]">
-                      Supports Tx v0, Tx v1, FeeBump, and SEP-43 payloads.
-                    </span>
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={!tx.trim() || busy || v2Busy}
-                      onClick={() => runAll(tx, network, true, revoked)}
-                    >
-                      <span>{t('Preview transaction')}</span>
-                      <ArrowRight className="icon-sm btn-arrow" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {result && (
-                  <>
-                    <div className="pt-5 border-t border-[var(--border)]">
-                      <span className="section-heading mb-2">
-                        <Braces className="icon-sm" aria-hidden="true" />
-                        <span>{t('Raw arguments & source')}</span>
-                      </span>
-
-                      <div className="mt-2">
-                        <div className="raw-row">
-                          <span className="field-label">{t('Envelope')}</span>
-                          <code className="field-value">{result.envelopeKind}</code>
-                        </div>
-                        {result.sourceAccount && (
-                          <div className="raw-row">
-                            <span className="field-label">{t('Source')}</span>
-                            <code className="field-value">{result.sourceAccount}</code>
-                          </div>
-                        )}
-                        {result.feeSourceAccount && (
-                          <div className="raw-row">
-                            <span className="field-label">{t('Fee source')}</span>
-                            <code className="field-value">{result.feeSourceAccount}</code>
-                          </div>
-                        )}
-                        {calls?.map((call, i) => (
-                          <div key={i} className="mt-3">
-                            {result.raw.operations[i]?.operationSource && (
-                              <div className="raw-row">
-                                <span className="field-label">{t('Op source')}</span>
-                                <code className="field-value">
-                                  {result.raw.operations[i]?.effectiveSource}
-                                </code>
-                              </div>
-                            )}
-                            <div className="raw-row">
-                              <span className="field-label">{t('Contract')}</span>
-                              <code className="field-value">{call.contractId}</code>
-                            </div>
-                            <div className="raw-row">
-                              <span className="field-label">{t('Function')}</span>
-                              <code className="field-value">{call.functionName}</code>
-                            </div>
-                            <Args args={call.rawArgs} />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="pt-5 border-t border-[var(--border)]">
-                      <AuthTree
-                        entries={result.authEntries}
-                        title={t('Authorization tree')}
-                        emptyLabel={t('No authorization entries')}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            </DisclosureContent>
-          </Disclosure>
         </div>
-      </ScrollReveal>
+      </div>
 
       <PanePreviewModal
         open={!!gatePreview && currentPreview === gatePreview}

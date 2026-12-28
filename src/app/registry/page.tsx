@@ -20,7 +20,7 @@ export default function RegistryPage() {
         <div>
           <h1>Contract catalog</h1>
           <p>
-            Browse example descriptors and check the source of each code hash. Catalog inclusion does not establish live trust.
+            Attestations reflect the bundled Testnet records. Catalog inclusion does not establish live trust.
           </p>
         </div>
 
