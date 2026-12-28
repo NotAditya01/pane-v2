@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -19,11 +19,6 @@ import {
   TriangleAlert,
   Wallet,
 } from 'lucide-react';
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-} from 'motion/react';
 import { AnimatedBeam } from './ui/animated-beam';
 import { Terminal, TerminalLine } from './ui/terminal';
 import {
@@ -32,7 +27,7 @@ import {
   type SegmentedOption,
 } from './ui/animated-background';
 import { Disclosure, DisclosureContent, DisclosureTrigger } from './ui/disclosure';
-import { TracingBeam } from './ui/tracing-beam';
+import { CopyButton } from './CopyButton';
 import {
   shortContractId,
   shortWasmHash,
@@ -41,8 +36,6 @@ import {
 import type { landingSample } from '../lib/demos';
 
 type RegistrySample = ReturnType<typeof landingSample>;
-
-const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 const TRUSTLESS_ESCROW_WASM_HASH =
   '38c42f5476192aabe5ae14aa773231a6e08c013ce4683aa387f2dc9e69376474';
@@ -56,79 +49,13 @@ const modeOptions: readonly SegmentedOption<InteractiveMode>[] = [
   { id: 'raw', label: 'Raw XDR', dotTone: 'neutral' },
 ];
 
-interface ScrollStateItem {
-  id: 'verified' | 'unlimited' | 'revoked';
-  tone: 'good' | 'warn' | 'bad';
-  pill: string;
-  intent: string;
-  body: string;
-  meta: string;
-  linkLabel: string;
-  href: string;
-  previewBanner: string;
-  previewContract: string;
-  previewValue: string;
-  previewChecks: readonly string[];
+function formatXlmFromStroops(stroops: string): string {
+  const num = Number(stroops);
+  if (!Number.isFinite(num) || num < 0) return '';
+  return `${(num / 1e7).toFixed(7).replace(/0+$/, '').replace(/\.$/, '')} XLM`;
 }
 
 function sampleContent(sample: RegistrySample) {
-  const SCROLL_STATES: readonly ScrollStateItem[] = [
-    {
-      id: 'verified',
-      tone: 'good',
-      pill: 'Verified call',
-      intent: 'Simulate a contract label attestation on the Pane Testnet registry.',
-      body: 'In this example, the descriptor covers the deployed Wasm and its digest matches a simulated curator attestation.',
-      meta: 'Simulated active attestation',
-      linkLabel: 'Inspect verified sample',
-      href: '/preview?demo=0',
-      previewBanner: 'Verified contract label',
-      previewContract: `Pane Registry (${shortContractId(sample.contractId)})`,
-      previewValue: 'Active attestation · 0 token spend',
-      previewChecks: [
-        `Wasm hash ${shortWasmHash(sample.wasmHash)} matched`,
-        'Simulated active curator attestation',
-        '0 hidden nested sub-invocations',
-      ],
-    },
-    {
-      id: 'unlimited',
-      tone: 'warn',
-      pill: 'Unlimited token access',
-      intent: 'Allows a spender contract to transfer all of your USDC.',
-      body: 'Flags open-ended spending caps immediately and caps extreme Reflector dollar estimates so warnings stay readable.',
-      meta: 'Est. exposure: Unlimited (> $10³⁰ · Reflector)',
-      linkLabel: 'Inspect unlimited sample',
-      href: '/preview?demo=1',
-      previewBanner: 'Warning · Unlimited USDC access',
-      previewContract: 'Built-in Stellar token (USDC)',
-      previewValue: 'Unlimited (> $10³⁰ · Reflector)',
-      previewChecks: [
-        'INFINITE_ALLOWANCE flagged on i128::MAX cap',
-        'Reflector USD cap applied for readable warning',
-        'Expiration ledger 5,000,000 shown clearly',
-      ],
-    },
-    {
-      id: 'revoked',
-      tone: 'bad',
-      pill: 'Label revoked',
-      intent: 'Author withdrew this description. Showing raw call data only.',
-      body: 'When a curator revokes a label or the file hash drifts, Pane blocks the copy and falls back to raw arguments.',
-      meta: 'Fallback: Unlabeled action',
-      linkLabel: 'Simulate revocation',
-      href: '/preview?demo=3',
-      previewBanner: 'Label revoked by author',
-      previewContract: `Pane Registry (${shortContractId(sample.contractId)})`,
-      previewValue: 'Unlabeled action · Raw args only',
-      previewChecks: [
-        'Simulated registry returned revoked = true',
-        'Human-readable label blocked (fail closed)',
-        'Raw function name and ScVal arguments exposed',
-      ],
-    },
-  ];
-
   const MODE_CONTENT: Record<
     InteractiveMode,
     {
@@ -219,15 +146,18 @@ function sampleContent(sample: RegistrySample) {
     },
   };
 
-  return { SCROLL_STATES, MODE_CONTENT };
+  return MODE_CONTENT;
 }
+
+const INSTALL_CMD = 'npm install @pane/core @pane/react';
 
 const DEV_SNIPPET = `import { buildPreview } from "@pane/core";
 import { Networks } from "@stellar/stellar-sdk";
 
 const preview = await buildPreview({
   xdr: txXdr,
-  manifest: registryDescriptorJson, // exact pane-registry-v2.json text
+  // exact pane-registry-v2.json text
+  manifest: registryDescriptorJson,
   networkPassphrase: Networks.TESTNET,
   registryContractId: registryId,
   curators: trustedCurators,
@@ -240,7 +170,7 @@ console.log(preview.status, preview.intent.headline);
 function WindowTitle({ title }: { title: string }) {
   return (
     <div className="request-titlebar">
-      <span aria-hidden="true" />
+      <span aria-hidden="true" data-impeccable-ignore="hard-offset-shadow" />
       {title}
     </div>
   );
@@ -251,13 +181,12 @@ function DemoOrigin() {
 }
 
 export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: string; sample: RegistrySample; registryId?: string }) {
-  const { SCROLL_STATES, MODE_CONTENT } = sampleContent(sample);
+  const MODE_CONTENT = sampleContent(sample);
   const sampleRawXdr = sample.xdr;
-  const prefersReducedMotion = useReducedMotion() ?? false;
+  const feeXlm = formatXlmFromStroops(sample.fee);
   const [mode, setMode] = useState<InteractiveMode>('unlimited');
   const [rawOpen, setRawOpen] = useState(false);
   const [showProof, setShowProof] = useState(false);
-  const [activeScrollIdx, setActiveScrollIdx] = useState(0);
 
   const [scenario, setScenario] = useState<'blocked' | 'verified'>('blocked');
   const blocked = scenario === 'blocked';
@@ -267,31 +196,8 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
   const walletNodeRef = useRef<HTMLDivElement | null>(null);
   const paneNodeRef = useRef<HTMLDivElement | null>(null);
   const summaryNodeRef = useRef<HTMLDivElement | null>(null);
-  const stepRefs = useRef<Array<HTMLElement | null>>([]);
-
-  // Sticky Scroll Reveal observer for the 3 signing states
-  useEffect(() => {
-    const nodes = stepRefs.current.filter((n): n is HTMLElement => Boolean(n));
-    if (!nodes.length || typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const idx = Number(entry.target.getAttribute('data-step-index'));
-            if (!Number.isNaN(idx)) setActiveScrollIdx(idx);
-          }
-        }
-      },
-      { rootMargin: '-32% 0px -48% 0px', threshold: 0.1 },
-    );
-
-    nodes.forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
-  }, []);
 
   const activeCard = MODE_CONTENT[mode];
-  const activeScrollItem = SCROLL_STATES[activeScrollIdx] ?? SCROLL_STATES[0]!;
 
   return (
     <>
@@ -312,8 +218,9 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
               ariaLabel="Testnet signing example"
             />
             <span className="demo-note">Testnet fixture · Mock registry · Dry run only</span>
-            <Link className="inline-link" href={blocked ? '/preview?demo=2' : '/preview?demo=0'}>
-              Open in Preview <ArrowRight size={16} aria-hidden="true" />
+            <Link className="primary" href={blocked ? '/preview?demo=2' : '/preview?demo=0'}>
+              <span>Open in Preview</span>
+              <ArrowRight size={16} className="btn-arrow" aria-hidden="true" />
             </Link>
           </div>
 
@@ -337,8 +244,8 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                   </div>
                 </div>
                 <div className="request-actions" aria-label="Example wallet controls" role="group">
-                  <button type="button" disabled>Reject</button>
-                  <button type="button" disabled>Confirm</button>
+                  <button type="button" disabled aria-disabled="true" data-mock-chrome="true">Reject</button>
+                  <button type="button" disabled aria-disabled="true" data-mock-chrome="true">Confirm</button>
                 </div>
               </div>
             </div>
@@ -365,11 +272,23 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                     <dl className="request-effects">
                       <div>
                         <dt><CodeXml aria-hidden="true" />Call</dt>
-                        <dd>Register descriptor</dd>
+                        <dd>
+                          Register descriptor
+                          <span className="block text-xs font-normal text-[var(--muted)]">
+                            Publishes a contract label on-chain
+                          </span>
+                        </dd>
                       </div>
                       <div className="curator-check">
                         <dt><UserRoundCheck aria-hidden="true" />Curator</dt>
-                        <dd>{blocked ? 'Different curator authorized' : 'Authorization matches'}</dd>
+                        <dd>
+                          {blocked ? 'Different curator authorized' : 'Authorization matches'}
+                          <span className="block text-xs font-normal text-[var(--muted)]">
+                            {blocked
+                              ? 'Unapproved signer requesting registry authority'
+                              : 'Signer matches the declared curator'}
+                          </span>
+                        </dd>
                       </div>
                       <div>
                         <dt><ArrowLeftRight aria-hidden="true" />Balances</dt>
@@ -377,7 +296,14 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                       </div>
                       <div>
                         <dt><Coins aria-hidden="true" />Fee bid</dt>
-                        <dd>{sample.fee} stroops</dd>
+                        <dd>
+                          {sample.fee} stroops
+                          {feeXlm && (
+                            <span className="block text-xs font-normal text-[var(--muted)]">
+                              {feeXlm}
+                            </span>
+                          )}
+                        </dd>
                       </div>
                     </dl>
                   </div>
@@ -406,8 +332,12 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                   </div>
                 </div>
                 <div className="request-actions" aria-label="Simulated decision" role="group">
-                  <button type="button" disabled>{blocked ? 'Approve anyway' : 'Cancel'}</button>
-                  <button type="button" disabled>{blocked ? 'Reject' : 'Approve'}</button>
+                  <button type="button" disabled aria-disabled="true" data-mock-chrome="true">
+                    {blocked ? 'Signing disabled' : 'Cancel'}
+                  </button>
+                  <button type="button" disabled aria-disabled="true" data-mock-chrome="true">
+                    {blocked ? 'Reject' : 'Approve'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -483,134 +413,6 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
             </div>
           </div>
 
-          {/* Tracing Beam + Sticky Scroll Reveal (Desktop >= 960px sticky; Mobile < 960px stacked) */}
-          <div className="sticky-reveal-grid">
-            <TracingBeam>
-              <div className="sticky-steps-list">
-                {SCROLL_STATES.map((item, idx) => {
-                  const isActive = idx === activeScrollIdx;
-                  return (
-                    <article
-                      key={item.id}
-                      ref={(el) => {
-                        stepRefs.current[idx] = el;
-                      }}
-                      data-step-index={idx}
-                      data-active={isActive ? 'true' : 'false'}
-                      className="sticky-step-item"
-                      onMouseEnter={() => setActiveScrollIdx(idx)}
-                      onFocus={() => setActiveScrollIdx(idx)}
-                    >
-                      <span className={`status-pill tone-${item.tone}`}>
-                        {item.tone === 'good' && (
-                          <ShieldCheck className="icon-xs" aria-hidden="true" />
-                        )}
-                        {item.tone === 'warn' && (
-                          <TriangleAlert className="icon-xs" aria-hidden="true" />
-                        )}
-                        {item.tone === 'bad' && (
-                          <ShieldAlert className="icon-xs" aria-hidden="true" />
-                        )}
-                        <span>{item.pill}</span>
-                      </span>
-
-                      <p className="risk-col-intent">{item.intent}</p>
-                      <p>{item.body}</p>
-
-                      <div className="sticky-step-meta">
-                        <span>{item.meta}</span>
-                        <Link href={item.href} className="risk-card-link">
-                          <span>{item.linkLabel}</span>
-                          <ArrowUpRight className="icon-xs" aria-hidden="true" />
-                        </Link>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </TracingBeam>
-
-            {/* Desktop Sticky Live Preview Sheet */}
-            <aside className="sticky-preview-col" aria-live="polite" aria-label="Live state preview">
-              <div className="panel sticky-preview-card">
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={activeScrollItem.id}
-                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.24, ease: EASE }}
-                  >
-                    <div className={`verdict-banner tone-${activeScrollItem.tone}`}>
-                      <span className="verdict-banner-left">
-                        {activeScrollItem.tone === 'good' && (
-                          <ShieldCheck className="icon-sm" aria-hidden="true" />
-                        )}
-                        {activeScrollItem.tone === 'warn' && (
-                          <TriangleAlert className="icon-sm" aria-hidden="true" />
-                        )}
-                        {activeScrollItem.tone === 'bad' && (
-                          <ShieldAlert className="icon-sm" aria-hidden="true" />
-                        )}
-                        <span>{activeScrollItem.previewBanner}</span>
-                      </span>
-                      <span className="mono text-sm">
-                        {activeScrollIdx + 1} / {SCROLL_STATES.length}
-                      </span>
-                    </div>
-
-                    <div className="panel-section grid gap-4">
-                      <p className="compare-intent-sentence">{activeScrollItem.intent}</p>
-
-                      <div className="spotlight-details">
-                        <div>
-                          <span className="spotlight-detail-label">Contract</span>
-                          <span className="spotlight-detail-value">
-                            {activeScrollItem.previewContract}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="spotlight-detail-label">Estimated impact</span>
-                          <span
-                            className={
-                              activeScrollItem.tone === 'warn'
-                                ? 'spotlight-detail-value tabular-nums text-[var(--warn-ink)]'
-                                : activeScrollItem.tone === 'bad'
-                                  ? 'spotlight-detail-value text-[var(--bad-ink)]'
-                                  : 'spotlight-detail-value tabular-nums'
-                            }
-                          >
-                            {activeScrollItem.previewValue}
-                          </span>
-                        </div>
-                      </div>
-
-                      <ul className="sticky-check-list">
-                        {activeScrollItem.previewChecks.map((checkLine) => (
-                          <li key={checkLine} className="sticky-check-item">
-                            <span
-                              className={`pane-seg-dot pane-seg-dot-${activeScrollItem.tone}`}
-                              aria-hidden="true"
-                            />
-                            <span>{checkLine}</span>
-                          </li>
-                        ))}
-                      </ul>
-
-                      <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between gap-3 flex-wrap">
-                        <span className="text-sm text-[var(--muted)]">{activeScrollItem.meta}</span>
-                        <Link href={activeScrollItem.href} className="secondary">
-                          <span>{activeScrollItem.linkLabel}</span>
-                          <ArrowUpRight className="icon-xs" aria-hidden="true" />
-                        </Link>
-                      </div>
-                    </div>
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-            </aside>
-          </div>
-
           {/* Signing summary and evidence */}
           <div className="spotlight-wrap">
             <div className="spotlight-header">
@@ -635,110 +437,107 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
             </div>
 
             <SegmentedPanel activeKey={mode} order={modeOptions.map((o) => o.id)}>
-              {!showProof ? (
-                <div className="panel">
-                  <div className={`verdict-banner tone-${activeCard.tone}`}>
-                    <span className="verdict-banner-left">
-                      {activeCard.tone === 'good' && (
-                        <ShieldCheck className="icon-sm" aria-hidden="true" />
-                      )}
-                      {activeCard.tone === 'warn' && (
-                        <TriangleAlert className="icon-sm" aria-hidden="true" />
-                      )}
-                      {activeCard.tone === 'bad' && (
-                        <ShieldAlert className="icon-sm" aria-hidden="true" />
-                      )}
-                      {activeCard.tone === 'neutral' && (
-                        <CodeXml className="icon-sm" aria-hidden="true" />
-                      )}
-                      <span>{activeCard.banner}</span>
-                    </span>
+              <div className="panel">
+                <div className={`verdict-banner tone-${activeCard.tone}`}>
+                  <span className="verdict-banner-left">
+                    {showProof ? (
+                      <>
+                        <Fingerprint className="icon-sm" aria-hidden="true" />
+                        <span>On-chain attestation &amp; SHA-256 proof</span>
+                      </>
+                    ) : (
+                      <>
+                        {activeCard.tone === 'good' && (
+                          <ShieldCheck className="icon-sm" aria-hidden="true" />
+                        )}
+                        {activeCard.tone === 'warn' && (
+                          <TriangleAlert className="icon-sm" aria-hidden="true" />
+                        )}
+                        {activeCard.tone === 'bad' && (
+                          <ShieldAlert className="icon-sm" aria-hidden="true" />
+                        )}
+                        {activeCard.tone === 'neutral' && (
+                          <CodeXml className="icon-sm" aria-hidden="true" />
+                        )}
+                        <span>{activeCard.banner}</span>
+                      </>
+                    )}
+                  </span>
 
-                    <div className="controls-group">
-                      <button
-                        type="button"
-                        className="secondary flip-toggle-btn"
-                        onClick={() => setShowProof(true)}
-                        tabIndex={showProof ? -1 : 0}
-                      >
-                        <Fingerprint className="icon-xs" aria-hidden="true" />
-                        <span>Show on-chain proof</span>
-                      </button>
-                      <Link
-                        href={activeCard.previewHref}
-                        className="risk-card-link"
-                        tabIndex={showProof ? -1 : 0}
-                      >
-                        <span>Open in previewer</span>
-                        <ArrowUpRight className="icon-xs" aria-hidden="true" />
-                      </Link>
-                    </div>
-                  </div>
-
-                  <div className="panel-section grid gap-4">
-                    <p className="compare-intent-sentence">{activeCard.intent}</p>
-                    <div className="spotlight-details">
-                      <div>
-                        <span className="spotlight-detail-label">Contract</span>
-                        <span className="spotlight-detail-value">{activeCard.contract}</span>
-                      </div>
-                      <div>
-                        <span className="spotlight-detail-label">Value or status</span>
-                        <span
-                          className={
-                            activeCard.valueTone === 'warn'
-                              ? 'spotlight-detail-value tabular-nums text-[var(--warn-ink)]'
-                              : activeCard.valueTone === 'bad'
-                                ? 'spotlight-detail-value text-[var(--bad-ink)]'
-                                : 'spotlight-detail-value tabular-nums'
-                          }
-                        >
-                          {activeCard.value}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <Disclosure open={rawOpen} onOpenChange={setRawOpen}>
-                    <DisclosureTrigger>
-                      <CodeXml className="icon-sm text-[var(--accent-ink)]" aria-hidden="true" />
-                      <span>View raw XDR &amp; auth tree</span>
-                    </DisclosureTrigger>
-                    <DisclosureContent>
-                      <div className="grid gap-3">
-                        <div>
-                          <span className="spotlight-detail-label">Decoded call</span>
-                          <pre className="code-pre">
-                            {mode === 'raw' ? sampleRawXdr : activeCard.rawFn}
-                          </pre>
-                        </div>
-                        <div>
-                          <span className="spotlight-detail-label">Authorization check</span>
-                          <p>{activeCard.authSummary}</p>
-                        </div>
-                      </div>
-                    </DisclosureContent>
-                  </Disclosure>
-                </div>
-              ) : (
-                <div className="panel">
-                  <div className={`verdict-banner tone-${activeCard.tone}`}>
-                    <span className="verdict-banner-left">
-                      <Fingerprint className="icon-sm" aria-hidden="true" />
-                      <span>On-chain attestation &amp; SHA-256 proof</span>
-                    </span>
-
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     <button
                       type="button"
                       className="secondary flip-toggle-btn"
-                      onClick={() => setShowProof(false)}
-                      tabIndex={showProof ? 0 : -1}
+                      onClick={() => setShowProof((prev) => !prev)}
+                      aria-pressed={showProof}
                     >
-                      <RotateCcw className="icon-xs" aria-hidden="true" />
-                      <span>Back to summary</span>
+                      {showProof ? (
+                        <>
+                          <RotateCcw className="icon-xs" aria-hidden="true" />
+                          <span>Back to summary</span>
+                        </>
+                      ) : (
+                        <>
+                          <Fingerprint className="icon-xs" aria-hidden="true" />
+                          <span>Show on-chain proof</span>
+                        </>
+                      )}
                     </button>
+                    <Link href={activeCard.previewHref} className="risk-card-link">
+                      <span>Open in Preview</span>
+                      <ArrowUpRight className="icon-xs" aria-hidden="true" />
+                    </Link>
                   </div>
+                </div>
 
+                {!showProof ? (
+                  <>
+                    <div className="panel-section grid gap-4">
+                      <p className="compare-intent-sentence">{activeCard.intent}</p>
+                      <div className="spotlight-details">
+                        <div>
+                          <span className="spotlight-detail-label">Contract</span>
+                          <span className="spotlight-detail-value">{activeCard.contract}</span>
+                        </div>
+                        <div>
+                          <span className="spotlight-detail-label">Value or status</span>
+                          <span
+                            className={
+                              activeCard.valueTone === 'warn'
+                                ? 'spotlight-detail-value tabular-nums text-[var(--warn-ink)]'
+                                : activeCard.valueTone === 'bad'
+                                  ? 'spotlight-detail-value text-[var(--bad-ink)]'
+                                  : 'spotlight-detail-value tabular-nums'
+                            }
+                          >
+                            {activeCard.value}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <Disclosure open={rawOpen} onOpenChange={setRawOpen}>
+                      <DisclosureTrigger>
+                        <CodeXml className="icon-sm text-[var(--accent-ink)]" aria-hidden="true" />
+                        <span>View raw XDR &amp; auth tree</span>
+                      </DisclosureTrigger>
+                      <DisclosureContent>
+                        <div className="grid gap-3">
+                          <div>
+                            <span className="spotlight-detail-label">Decoded call</span>
+                            <pre className="code-pre">
+                              {mode === 'raw' ? sampleRawXdr : activeCard.rawFn}
+                            </pre>
+                          </div>
+                          <div>
+                            <span className="spotlight-detail-label">Authorization check</span>
+                            <p>{activeCard.authSummary}</p>
+                          </div>
+                        </div>
+                      </DisclosureContent>
+                    </Disclosure>
+                  </>
+                ) : (
                   <div className="panel-section grid gap-4">
                     <div className="spotlight-details">
                       <div>
@@ -770,8 +569,8 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </SegmentedPanel>
           </div>
         </div>
@@ -795,46 +594,54 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
           </div>
 
           <div className="dev-grid">
-            <Terminal animateLines={false} title="preview.ts" copyValue={DEV_SNIPPET} copyLabel="Copy code snippet">
-              <TerminalLine>
-                <span className="code-kw">import</span> {'{ '}
-                <span className="code-fn">buildPreview</span>
-                {' } '}
-                <span className="code-kw">from</span>{' '}
-                <span className="code-str">&quot;@pane/core&quot;</span>;
-              </TerminalLine>
-              <TerminalLine>
-                <span className="code-kw">import</span> {'{ '}
-                <span className="code-fn">Networks</span>
-                {' } '}
-                <span className="code-kw">from</span>{' '}
-                <span className="code-str">&quot;@stellar/stellar-sdk&quot;</span>;
-              </TerminalLine>
-              <TerminalLine>&nbsp;</TerminalLine>
-              <TerminalLine>
-                <span className="code-kw">const</span> preview ={' '}
-                <span className="code-kw">await</span> <span className="code-fn">buildPreview</span>
-                ({'{'}
-              </TerminalLine>
-              <TerminalLine>{'  '}xdr: txXdr,</TerminalLine>
-              <TerminalLine>{'  '}manifest: registryDescriptorJson, // exact pane-registry-v2.json text</TerminalLine>
-              <TerminalLine>{'  '}networkPassphrase: Networks.TESTNET,</TerminalLine>
-              <TerminalLine>
-                {'  '}registryContractId:{' '}
-                <span className="code-str">registryId</span>,
-              </TerminalLine>
-              <TerminalLine>{'  '}curators: trustedCurators,</TerminalLine>
-              <TerminalLine>{'}'});</TerminalLine>
-              <TerminalLine>&nbsp;</TerminalLine>
-              <TerminalLine variant="comment">
-                {'// Render with <PaneCard preview={preview} /> from "@pane/react"'}
-              </TerminalLine>
-              <TerminalLine>console.log(preview.status, preview.intent.headline);</TerminalLine>
-              <TerminalLine variant="output">
-                <span className="code-out-arrow">{'->'}</span>{' '}
-                <span>After successful simulation and quorum · &quot;verified&quot;, &quot;Attest contract descriptor&quot;</span>
-              </TerminalLine>
-            </Terminal>
+            <div className="grid gap-3 min-w-0">
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-[12px] border border-[var(--code-border)] bg-[var(--code-bg)] text-[var(--code-ink)]">
+                <code className="text-sm overflow-x-auto whitespace-nowrap">
+                  <span className="code-cm mr-2 select-none">$</span>
+                  {INSTALL_CMD}
+                </code>
+                <CopyButton value={INSTALL_CMD} label="Copy install command" variant="dark" />
+              </div>
+
+              <Terminal animateLines={false} title="preview.ts" copyValue={DEV_SNIPPET} copyLabel="Copy code snippet">
+                <TerminalLine>
+                  <span className="code-kw">import</span> {'{ '}
+                  <span className="code-fn">buildPreview</span>
+                  {' } '}
+                  <span className="code-kw">from</span>{' '}
+                  <span className="code-str">&quot;@pane/core&quot;</span>;
+                </TerminalLine>
+                <TerminalLine>
+                  <span className="code-kw">import</span> {'{ '}
+                  <span className="code-fn">Networks</span>
+                  {' } '}
+                  <span className="code-kw">from</span>{' '}
+                  <span className="code-str">&quot;@stellar/stellar-sdk&quot;</span>;
+                </TerminalLine>
+                <TerminalLine>&nbsp;</TerminalLine>
+                <TerminalLine>
+                  <span className="code-kw">const</span> preview ={' '}
+                  <span className="code-kw">await</span> <span className="code-fn">buildPreview</span>
+                  ({'{'}
+                </TerminalLine>
+                <TerminalLine>{'  '}xdr: txXdr,</TerminalLine>
+                <TerminalLine variant="comment">{'  '}// exact pane-registry-v2.json text</TerminalLine>
+                <TerminalLine>{'  '}manifest: registryDescriptorJson,</TerminalLine>
+                <TerminalLine>{'  '}networkPassphrase: Networks.TESTNET,</TerminalLine>
+                <TerminalLine>{'  '}registryContractId: registryId,</TerminalLine>
+                <TerminalLine>{'  '}curators: trustedCurators,</TerminalLine>
+                <TerminalLine>{'}'});</TerminalLine>
+                <TerminalLine>&nbsp;</TerminalLine>
+                <TerminalLine variant="comment">
+                  {'// Render with <PaneCard preview={preview} /> from "@pane/react"'}
+                </TerminalLine>
+                <TerminalLine>console.log(preview.status, preview.intent.headline);</TerminalLine>
+                <TerminalLine variant="output">
+                  <span className="code-out-arrow">{'->'}</span>{' '}
+                  <span>After successful simulation and quorum · &quot;verified&quot;, &quot;Attest contract descriptor&quot;</span>
+                </TerminalLine>
+              </Terminal>
+            </div>
 
             <div className="proof-list">
               {registryId && <a
@@ -872,6 +679,37 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                   </span>
                 </div>
                 <ArrowUpRight className="icon-sm text-[var(--muted)]" aria-hidden="true" />
+              </Link>
+
+              <a
+                className="proof-row"
+                href="https://github.com/NotAditya01/pane-v2"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <div>
+                  <span className="proof-row-title">Source code on GitHub</span>
+                  <span className="proof-row-sub">
+                    Inspect the SDK packages, Testnet registry contracts, and descriptor schema.
+                  </span>
+                </div>
+                <ExternalLink className="icon-sm text-[var(--muted)]" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+
+          <div className="mt-10 pt-8 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3>Try it with a real Testnet fixture</h3>
+              <p>Inspect decoded calls, risk flags, and raw XDR without connecting a wallet.</p>
+            </div>
+            <div className="controls-group">
+              <Link href="/preview" className="primary">
+                <span>Open in Preview</span>
+                <ArrowRight size={16} className="btn-arrow" aria-hidden="true" />
+              </Link>
+              <Link href="/registry" className="secondary">
+                <span>Browse Contract Catalog</span>
               </Link>
             </div>
           </div>

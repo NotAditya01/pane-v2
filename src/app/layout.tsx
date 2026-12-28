@@ -56,15 +56,33 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <footer className="site-footer">
           <div className="footer-inner">
             <span>Contract Display Descriptors draft (SEP: To Be Assigned)</span>
-            <a
-              className="footer-link"
-              href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Testnet registry ·{' '}
-              <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
-            </a>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <a
+                className="footer-link"
+                href="https://github.com/NotAditya01/pane-v2"
+                target="_blank"
+                rel="noreferrer"
+              >
+                GitHub
+              </a>
+              <a
+                className="footer-link"
+                href="https://github.com/NotAditya01/pane-v2#readme"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Docs
+              </a>
+              <a
+                className="footer-link"
+                href={stellarExpertContractUrl(PANE_TESTNET_REGISTRY_ID, 'testnet')}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Testnet registry ·{' '}
+                <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
+              </a>
+            </div>
           </div>
         </footer>
       </body>

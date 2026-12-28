@@ -87,8 +87,14 @@ export function RegistryList({ entries }: { entries: Entry[] }) {
                   <Link className="secondary" href={`/registry/${entry.wasmHash}`} aria-label={`Inspect ${entry.name}`}>
                     Details <ArrowUpRight className="icon-xs" aria-hidden="true" />
                   </Link>
-                  <Link className="secondary" href={`/studio?hash=${entry.wasmHash}`} aria-label={`Edit ${entry.name} in builder`}>
+                  <Link
+                    className="secondary"
+                    href={`/studio?hash=${entry.wasmHash}`}
+                    aria-label={`Open ${entry.name} in Label Builder`}
+                    title="Open in Label Builder"
+                  >
                     <Braces className="icon-sm" aria-hidden="true" />
+                    <span>Builder</span>
                   </Link>
                 </div>
               </td>

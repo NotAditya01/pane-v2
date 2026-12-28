@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import { registry } from '../../lib/registry-fs';
 import { RegistryList } from '../../components/RegistryList';
+import { CopyButton } from '../../components/CopyButton';
 import {
   shortContractId,
   stellarExpertContractUrl,
@@ -24,16 +25,22 @@ export default function RegistryPage() {
           </p>
         </div>
 
-        {registryId && <a
-          className="testnet-pill"
-          href={stellarExpertContractUrl(registryId, 'testnet')}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <span className="status-dot" aria-hidden="true" />
-          <span>Testnet registry · {shortContractId(registryId)}</span>
-          <ExternalLink className="icon-xs" aria-hidden="true" />
-        </a>}
+        {registryId && (
+          <div className="flex items-center flex-wrap gap-2 text-[14px] text-[var(--muted)]">
+            <span>Registry contract</span>
+            <a
+              className="inline-flex items-center gap-1.5 font-mono text-[var(--ink-secondary)] hover:text-[var(--accent-ink)] hover:underline underline-offset-[3px]"
+              href={stellarExpertContractUrl(registryId, 'testnet')}
+              target="_blank"
+              rel="noreferrer"
+              title={registryId}
+            >
+              <span>{shortContractId(registryId)}</span>
+              <ExternalLink className="icon-xs" aria-hidden="true" />
+            </a>
+            <CopyButton value={registryId} label="Copy Testnet registry contract ID" />
+          </div>
+        )}
       </div>
 
       <RegistryList entries={entries} />

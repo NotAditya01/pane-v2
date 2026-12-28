@@ -107,7 +107,8 @@ export function PreviewWorkbench({
   const safeInitial = initialDemo >= 0 && initialDemo < demos.length ? initialDemo : 0;
   const [lang, setLang] = useState<Lang>('EN');
   const [viewMode, setViewMode] = useState<ViewMode>('v2');
-  const t = (s: string) => translate(lang, s);
+  const activeLang: Lang = viewMode === 'plain' ? lang : 'EN';
+  const t = (s: string) => translate(activeLang, s);
   const [tx, setTx] = useState(demos[safeInitial]!);
   const [network, setNetwork] = useState<'testnet' | 'mainnet'>('testnet');
   const [revoked, setRevoked] = useState(false);
@@ -305,7 +306,7 @@ export function PreviewWorkbench({
           : t('What this transaction does');
 
   return (
-    <div className="page-wrap preview-page" lang={lang.toLowerCase()}>
+    <div className="page-wrap preview-page" lang={activeLang.toLowerCase()}>
       <div className="page-header">
         <div>
           <h1>{t('Transaction preview')}</h1>
@@ -324,30 +325,6 @@ export function PreviewWorkbench({
             }}
             ariaLabel="Preview mode"
           />
-          <SegmentedControl
-            options={languageOptions}
-            value={lang}
-            onChange={setLang}
-            ariaLabel={t('Display language')}
-          />
-          <label className="network-select-wrap">
-            <Globe2 className="icon-sm" aria-hidden="true" />
-            <select
-              aria-label="Network"
-              value={network}
-              onChange={(e) => {
-                const nextNet = e.target.value === 'mainnet' ? 'mainnet' : 'testnet';
-                reset();
-                setNetwork(nextNet);
-                if (tx.trim()) {
-                  runAll(tx, nextNet, true, false);
-                }
-              }}
-            >
-              <option value="testnet">Testnet</option>
-              <option value="mainnet">Mainnet</option>
-            </select>
-          </label>
         </div>
       </div>
 
@@ -378,14 +355,43 @@ export function PreviewWorkbench({
       </div>
 
       <div className="panel preview-sheet">
-        {/* Progressive Disclosure: Raw XDR input, decoded ScVal args & Auth tree */}
+        {/* Progressive Disclosure: Network, Raw XDR input, decoded ScVal args & Auth tree */}
         <Disclosure open={rawOpen} onOpenChange={setRawOpen}>
           <DisclosureTrigger>
             <CodeXml className="icon-sm text-[var(--accent-ink)]" aria-hidden="true" />
-            <span>{t('Paste or inspect raw XDR')}</span>
+            <span>Options &amp; raw XDR</span>
+            <span className="font-normal text-[14px] text-[var(--muted)]">
+              · {network === 'mainnet' ? 'Mainnet' : 'Testnet'}
+            </span>
           </DisclosureTrigger>
           <DisclosureContent>
             <div className="grid gap-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[var(--border)]">
+                <div>
+                  <span className="section-heading">Network</span>
+                  <p className="text-[14px] text-[var(--muted)] mt-1">
+                    Choose which Stellar network to inspect and simulate against.
+                  </p>
+                </div>
+                <label className="network-select-wrap">
+                  <Globe2 className="icon-sm" aria-hidden="true" />
+                  <select
+                    aria-label="Network"
+                    value={network}
+                    onChange={(e) => {
+                      const nextNet = e.target.value === 'mainnet' ? 'mainnet' : 'testnet';
+                      reset();
+                      setNetwork(nextNet);
+                      if (tx.trim()) {
+                        runAll(tx, nextNet, true, false);
+                      }
+                    }}
+                  >
+                    <option value="testnet">Testnet</option>
+                    <option value="mainnet">Mainnet</option>
+                  </select>
+                </label>
+              </div>
               <div>
                 <div className="line mb-2">
                   <label htmlFor="tx-xdr-input" className="section-heading">
@@ -515,14 +521,19 @@ export function PreviewWorkbench({
           <SegmentedPanel activeKey={viewMode} order={viewModeOrder}>
             {viewMode === 'v2' ? (
               <div className="panel-section">
-                {selected >= 0 && (
-                  <div className="fixture-strip">
-                    <span>
-                      <strong>{t('Sample transaction')}</strong> ·{' '}
-                      {t('Simulated demo fixture (mocked registry state)')}
+                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 mb-4 border-b border-[var(--border)]">
+                  <h2 className="text-[1.25rem] font-semibold tracking-[-0.02em] leading-[1.3] text-[var(--ink)]">
+                    What this transaction does
+                  </h2>
+                  {selected >= 0 && (
+                    <span className="text-[14px] text-[var(--muted)]">
+                      <strong className="font-semibold text-[var(--ink-secondary)]">
+                        Sample transaction
+                      </strong>{' '}
+                      · Simulated demo fixture (mocked registry state)
                     </span>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 {selected === 3 && (
                   <div className={`revoke-strip ${revoked ? 'tone-bad' : 'tone-neutral'}`}>
@@ -651,13 +662,21 @@ export function PreviewWorkbench({
                     <span>{verdictLabel}</span>
                   </span>
 
-                  {result && !!calls?.length && (!partial || isRevokedOrMismatch) && (
-                    <TrustBadge
-                      state={result.trust?.state}
-                      sac={!isRevokedOrMismatch && calls.every((c) => c.isSacBuiltIn)}
-                      translate={t}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {result && !!calls?.length && (!partial || isRevokedOrMismatch) && (
+                      <TrustBadge
+                        state={result.trust?.state}
+                        sac={!isRevokedOrMismatch && calls.every((c) => c.isSacBuiltIn)}
+                        translate={t}
+                      />
+                    )}
+                    <SegmentedControl
+                      options={languageOptions}
+                      value={lang}
+                      onChange={setLang}
+                      ariaLabel={t('Display language')}
                     />
-                  )}
+                  </div>
                 </div>
 
                 <div className="panel-section">

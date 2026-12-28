@@ -7,8 +7,8 @@ import { PANE_TESTNET_REGISTRY_ID, stellarExpertContractUrl } from '../lib/displ
 import { ThemeToggle } from './ThemeToggle';
 
 const links = [
-  ['Try it', '/preview'],
-  ['Label builder', '/studio'],
+  ['Preview', '/preview'],
+  ['Label Builder', '/studio'],
   ['Contract catalog', '/registry'],
 ] as const;
 
