@@ -983,6 +983,15 @@ html.dark .sticky-preview-card, [data-theme='dark'] .sticky-preview-card {
 .preview-sheet [data-pane-status] {
   min-width: 0; overflow-wrap: anywhere; font-family: inherit !important;
   background: var(--surface) !important; color: var(--ink) !important;
+  border: 1px solid var(--border) !important; border-top: 1px solid var(--border) !important;
+  border-radius: var(--radius-md, 10px) !important; box-shadow: none !important;
+}
+.preview-sheet [data-pane-status="intent_mismatch"],
+.preview-sheet [data-pane-status="revoked"] {
+  border-color: var(--bad-border) !important;
+}
+.preview-sheet [data-pane-status="stale"] {
+  border-color: var(--warn-border) !important;
 }
 .preview-sheet .pane-card__body { display: flex; flex-direction: column; }
 .preview-sheet .pane-card__fields {
