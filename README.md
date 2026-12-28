@@ -1,16 +1,45 @@
 # Pane v2
 
-Pane previews Stellar Soroban transactions before a wallet prompt. It decodes XDR, checks display labels against contract code and curator attestations, and compares the declared call with simulated effects. You can inspect the arguments, authorizations, balance changes and warnings even when Pane withholds a label.
+Pane previews Stellar Soroban transactions before a wallet asks you to sign. It decodes raw XDR, checks human-readable labels against on-chain contract code and curator attestations, and compares the declared action against simulated ledger effects. Even when Pane refuses to trust a label, it still shows the raw arguments, sub-invocations, balance changes, and warnings.
 
-| Task | Package |
-| --- | --- |
-| Preview XDR or wrap a wallet callback | [`@pane/core`](packages/core/README.md) |
-| Add a review card or confirmation dialog | [`@pane/react`](packages/react/README.md) |
-| Generate, validate, hash or verify a descriptor | [`pane-check`](packages/cli/README.md) |
+- **Live app:** https://pane-v2.vercel.app/
+- **Demo video:** (link pending)
+- **Testnet registry:** [`CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS`](https://stellar.expert/explorer/testnet/contract/CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS) (deployed at ledger `6448443`, Wasm `c6390101d64a01dab1ffff10ee8fe621ee7387700e24c6c6b346d8ab9c4d03ef`)
 
-## Run from this checkout
+## Background (v1 to v2)
 
-Use npm with Node.js 22.12.0 or later in the 22.x line, or Node.js 24. The locked Stellar SDK requires at least 22.12.0. From the repository root, build the local workspaces before importing them or starting the dev server.
+Pane v1 was built on December 20, 2026 during the same hackathon window and submitted in a separate repository: [NotAditya01/Pane](https://github.com/NotAditya01/Pane). Development on Pane v2 continued directly from v1 commit `097bef2` starting December 22, 2026.
+
+v1 translated Soroban calls into plain English with a basic registry lookup. v2 expands that into a full clear-signing stack:
+
+- On-chain curator key rotation (`rotate_key`), revocation (`revoke`, `revoke_rotated`), cycle guards, and TTL extension in `contracts/pane-registry`
+- Multi-curator quorum checks with revocation veto precedence
+- Simulation reconciliation ("Simulation Lie Detector") that compares descriptor intent against simulated Soroban state and balance diffs, including exact SAC burn checks
+- Wasm binary and SEP-48 interface inspection, plus CAP-84 muxed contract addresses and CAP-85 external executable refs
+- Browser-pure `@pane/core`, React UI and guarded signer in `@pane/react`, the `pane-check` CLI and pinned GitHub Action, and the Studio descriptor workbench
+
+## Packages and architecture
+
+| Component | Path | Responsibility |
+| --- | --- | --- |
+| Registry contract | [`contracts/pane-registry`](contracts/pane-registry) | Soroban Rust contract storing curator attestations, key rotations, and revocations |
+| Core engine | [`@pane/core`](packages/core/README.md) | Browser-pure XDR decoding, Wasm/SEP-48 inspection, quorum resolution, simulation diffing, and `createGuardedSigner` |
+| React UI | [`@pane/react`](packages/react/README.md) | `<PaneCard>`, `<PanePreviewModal>`, and `usePanePreview` hook |
+| Developer CLI | [`pane-check`](packages/cli/README.md) | Initialize, hash, validate, and verify descriptor JSON locally or in CI |
+| Web workbench | [`src/`](src) | Next.js app hosting `/preview`, `/studio`, `/registry`, and `/api/*` |
+
+## Live Testnet attestations
+
+Two descriptors are attested on Stellar Testnet by curator `GAMVHCVOOI52NWRB5XZVEP25IDVZ6WZEAD4LEGUOS4C5B4EBVSCXJE74` (`pane-testnet`):
+
+- `registry/descriptors/pane-registry-v2.json` at ledger `6464698` ([tx `8cbf41a1`](https://stellar.expert/explorer/testnet/tx/8cbf41a15ad7f3c62a2fc2562c58a26320ddd272227c4c9fb9d2142579e2fe18))
+- `registry/descriptors/trustless-work-escrow.json` at ledger `6464700` ([tx `5bf1fa9a`](https://stellar.expert/explorer/testnet/tx/5bf1fa9acc0c0150ba2ebd85cf35ae6dae80a63f410cb3660dadddd1e9feeb13))
+
+`reflector-oracle.json` is intentionally not attested because its descriptor still holds a placeholder Wasm hash (`0000...0003`).
+
+## Run locally
+
+Use npm with Node.js 22.12.0+ (22.x line) or Node.js 24, as required by `@stellar/stellar-sdk` v17.5. Build the local workspaces from the repository root before starting the app:
 
 ```sh
 npm ci
@@ -21,18 +50,20 @@ node packages/cli/dist/cli.js validate "registry/descriptors/*.json"
 npm run dev
 ```
 
-Open [the preview workbench](http://localhost:3000/preview) and switch from **Plain-English view** to **v2 Clear-Signing Card**. The four Testnet examples use simulated registry or execution data. They provide no evidence of a current deployment.
+Open [http://localhost:3000/preview](http://localhost:3000/preview) (or [https://pane-v2.vercel.app/preview](https://pane-v2.vercel.app/preview)) and switch from **Plain-English view** to **v2 Clear-Signing Card**. The four built-in Testnet fixtures use simulated registry or execution data so you can inspect each security state without live funds:
 
-1. Select **Unlimited token access**. The card can show `verified` alongside infinite allowance and distant expiry warnings.
-2. Select **Hidden extra action** to see `intent_mismatch` and inspect the raw invocation.
-3. Select **Revoked label demo** and toggle **Simulate revocation**. Use **Try Wallet Sign Gate** to see how the guard responds. This dry run uses a simulated signer and produces no signature or broadcast.
+1. **Unlimited token access:** reaches `verified` while flagging infinite allowance and distant expiry warnings.
+2. **Hidden extra action:** triggers `intent_mismatch` and exposes the undeclared invocation.
+3. **Revoked label demo:** toggle **Simulate revocation** and click **Try Wallet Sign Gate** to test the signing guard. This dry run uses a mock signer and broadcasts nothing.
 
-- [Studio](http://localhost:3000/studio) lets you edit descriptor JSON and check it against an available contract interface.
-- [Registry](http://localhost:3000/registry) lists bundled descriptors. Select a Wasm hash for details. Entries in [the catalog](registry/index.ts) are lookup data. Inclusion alone conveys no trust.
+Other routes in the app:
 
-## Preview through the local app
+- **Studio (`/studio`):** edit descriptor JSON and validate it against a live Testnet contract interface.
+- **Registry (`/registry`):** browse bundled descriptors and inspect each Wasm hash. Entries in [the catalog](registry/index.ts) are lookup data only; inclusion carries no trust on its own.
 
-From a browser on the app origin, pass a base64 transaction envelope or SEP-43 authorization preimage as `txXdr`. Use test data you can share with the server and its RPC provider. Simulation can send the transaction to that provider.
+## Preview API (`/api/preview`)
+
+From the app origin, send a base64 Soroban transaction envelope or SEP-43 authorization preimage as `txXdr`. Use test data you are comfortable sharing with the server and its RPC provider, since simulation forwards the transaction to RPC.
 
 ```js
 async function previewTestnet(txXdr) {
@@ -49,35 +80,35 @@ async function previewTestnet(txXdr) {
 }
 ```
 
-[`POST /api/preview`](src/app/api/preview/route.ts) accepts `network` (defaults to `testnet`), optional `descriptorJson` as the original JSON **string**, and boolean `skipSimulation`, `skipWasmInspect` and `demoRevoked` (all default to `false`). Each input string for XDR or descriptor text is limited to 200,000 characters. Leave both checks enabled for review. The revocation switch applies only to the fourth Testnet fixture.
+[`POST /api/preview`](src/app/api/preview/route.ts) accepts `network` (defaults to `testnet`), optional `descriptorJson` as the original JSON string, and booleans `skipSimulation`, `skipWasmInspect`, and `demoRevoked` (all default to `false`). Each input string is capped at 200,000 characters. Keep both checks enabled when reviewing real transactions; `demoRevoked` only affects the fourth Testnet fixture.
 
-Success returns `{ preview, demo, simulatedFixture }`. An exact Testnet fixture match sets `demo` to its zero-based index and `simulatedFixture` to `true`. Other requests return `null` and `false` for those fields. Input or preview failures return HTTP 400 with `{ error }`. Check the status **inside** a successful response.
+A 200 response returns `{ preview, demo, simulatedFixture }`. Exact Testnet fixture matches set `demo` to their zero-based index and `simulatedFixture` to `true`; all other requests return `null` and `false`. Invalid inputs or preview errors return HTTP 400 with `{ error }`. Always check `preview.status` inside a 200 response.
 
-The wire format tags big integers as `{ "__paneBigInt": "123" }` and encodes SDK `scVal` values as base64. Use [`parsePanePreview` or `revivePanePreview`](src/lib/preview-wire.ts) in this app to restore big integers before rendering the card. The helpers leave encoded `scVal` strings intact. The [`/api/describe` route](src/app/api/describe/route.ts) returns a separate description and risk report.
+Big integers serialize on the wire as `{ "__paneBigInt": "123" }` and SDK `scVal` values serialize as base64. Call [`parsePanePreview` or `revivePanePreview`](src/lib/preview-wire.ts) in the app to restore big integers before rendering `<PaneCard>`. [`POST /api/describe`](src/app/api/describe/route.ts) returns a separate description and risk report.
 
-## Interpret a preview
+## Interpreting `preview.status` and signing gates
 
-| `preview.status` | What to check |
+| `preview.status` | Meaning |
 | --- | --- |
-| `verified` | Review the described call, omitted parameters, warnings and simulated changes. Execution can still differ as ledger state changes. |
-| `unverified` | Evidence is incomplete. Inspect raw data and check descriptor coverage, quorum and simulation results. |
-| `stale` | Code or ledger evidence has drifted. Resolve the current executable and refresh the preview. |
-| `intent_mismatch` | Inspect the conflicting descriptor, arguments or simulated effects before proceeding. |
-| `revoked` | A curator vetoed the descriptor. Discard the label. |
+| `verified` | Quorum attestation, Wasm hash, and simulation checks passed. Still review omitted parameters, warnings, and balance diffs, since ledger state can shift before inclusion. |
+| `unverified` | Evidence is incomplete. Inspect the raw call and check descriptor coverage, quorum, and simulation output. |
+| `stale` | Contract code or ledger evidence has drifted. Resolve the current executable and refresh the preview. |
+| `intent_mismatch` | Descriptor claims conflict with the call arguments or simulated effects. |
+| `revoked` | A trusted curator vetoed the descriptor. Discard the label. |
 
-Outside `verified`, `buildPreview` uses raw fallback. The signer and modal require a verified, described preview younger than 30 seconds. Errors, expiry and restoration requirements block confirmation. `blockOn` can only restrict approval further. The signer requires literal `true` from `onPreview`. Missing or void consent cancels. The React hook hides old results while disabled, refreshing or after failure. The app and preview library do not submit transactions. The optional guarded signer calls the signing function you supply when policy permits.
+Outside `verified`, `buildPreview` falls back to raw output. Both `createGuardedSigner` and `<PanePreviewModal>` require a `verified`, described preview less than 30 seconds old; errors, expiry, and restoration requirements block confirmation, and `blockOn` can only tighten that policy. `onPreview` must return literal `true` to approve (missing or `void` return values cancel). The React hook clears stale previews while disabled, refreshing, or after errors. Pane never broadcasts transactions; the guarded signer only calls the signing callback you provide when policy allows.
 
-For custom Wasm, the server uses `descriptorJson` or looks up a bundled candidate by effective Wasm hash. Verification depends on the selected network, RPC, registry and trusted curators. Recognized Stellar Asset Contracts use built-in descriptions. A matching descriptor digest alone cannot establish transaction intent.
+For custom Wasm contracts, the server uses `descriptorJson` or looks up a bundled candidate by effective Wasm hash. Recognized Stellar Asset Contracts (SACs) use built-in descriptions. A matching descriptor digest alone never proves transaction intent.
 
-### Testnet configuration
+## Testnet configuration
 
-The app has [Testnet defaults](src/lib/contracts.ts). A configured registry may be empty. Until enough curators attest the exact descriptor for the current Wasm, custom calls cannot reach `verified` through that registry.
+The app ships with [Testnet defaults](src/lib/contracts.ts). Until enough trusted curators attest the exact descriptor bytes for a contract's active Wasm hash, custom calls stay `unverified`.
 
-To override the defaults, set `STELLAR_TESTNET_RPC`, `PANE_REGISTRY_CONTRACT_ID` and `PANE_TESTNET_TRUSTED_CURATORS` (comma-separated public addresses) in `.env.local` as needed. The server also accepts `NEXT_PUBLIC_PANE_REGISTRY_CONTRACT_ID` and `PANE_TRUSTED_CURATORS` as fallbacks. Use public identifiers only. Direct SDK callers supply their own trust settings.
+Override defaults in `.env.local` with `STELLAR_TESTNET_RPC`, `PANE_REGISTRY_CONTRACT_ID`, and `PANE_TESTNET_TRUSTED_CURATORS` (comma-separated public keys). `NEXT_PUBLIC_PANE_REGISTRY_CONTRACT_ID` and `PANE_TRUSTED_CURATORS` are also read as fallbacks. Use public identifiers only. Direct `@pane/core` callers pass their own trust configuration.
 
-## Development checks
+## Verification and tests
 
-After building the workspaces, run these from the root.
+After building the workspaces, run the full check suite from the repository root:
 
 ```sh
 npm run typecheck
@@ -86,10 +117,12 @@ npm exec -- vitest run --config registry/vitest.config.ts
 npm run build
 ```
 
-The root typecheck covers the app. Each package also has a `typecheck` script. The root production build rebuilds core and React before Next.js. Build `pane-check` separately for CLI smoke tests and [descriptor CI](.github/workflows/pane-check.yml). With Rust and Cargo installed, `cargo test` runs the [registry contract](contracts/pane-registry) tests.
+Each package also exposes its own `typecheck` and `test` script (`npm test --workspaces`). Build `pane-check` separately for CLI checks and [descriptor CI](.github/workflows/pane-check.yml). With Rust and Cargo installed, `cargo test --locked` inside `contracts/pane-registry` runs the 17 Soroban contract tests.
 
-## Historical descriptor limits
+## Current limitations
 
-The two Aquarius descriptors and Trustless Work escrow retain their original digests. Untagged amounts cannot authorize spending. Before issuing a successor, check the actual interface and distinguish debits (`spend`) from output minima (`output`). The DeFindex vault example uses the vault address for underlying amounts. Treat it as reference material only. Resolve underlying assets independently and reserve `self` for shares before using a new version. Any revised bytes require separate curator review and fresh attestations.
-
-Plain view compares descriptor bytes with direct curator lookups. It does not follow key rotation or establish quorum. Use the v2 preview for the rotation-aware result and check every call for raw fallback.
+- **Testnet only:** The registry contract and attestations live on Stellar Testnet. No Mainnet deployment or Mainnet curator set exists yet.
+- **Wallet extension UI:** Real Ed25519 signing against live Testnet RPC and on-chain attestations has been verified programmatically through `createGuardedSigner` (approve, cancel, and tamper paths, without broadcasting). Interactive browser-extension popup signing (such as Freighter) has not been automated in CI.
+- **Historical descriptor bytes:** The two Aquarius descriptors and Trustless Work escrow keep their original attested digests; untagged amounts cannot authorize spending. Any revised descriptor needs independent interface checks (distinguishing debits from output minima) and fresh curator attestations. The DeFindex vault descriptor references the vault address for underlying amounts and should be treated as reference material until underlying assets are resolved separately from share balances.
+- **Unattested oracle entry:** `reflector-oracle.json` uses a placeholder Wasm hash and is excluded from on-chain attestation.
+- **Plain-English view vs v2 Card:** Plain view checks descriptor bytes against direct curator lookups without following key rotation or quorum rules. Use the v2 preview pipeline for rotation-aware verification and raw fallback checks.
