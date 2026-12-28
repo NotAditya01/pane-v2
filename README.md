@@ -3,7 +3,7 @@
 Pane previews Stellar Soroban transactions before a wallet asks you to sign. It decodes raw XDR, checks human-readable labels against on-chain contract code and curator attestations, and compares the declared action against simulated ledger effects. Even when Pane refuses to trust a label, it still shows the raw arguments, sub-invocations, balance changes, and warnings.
 
 - **Live app:** https://pane-v2.vercel.app/
-- **Demo video:** (link pending)
+- **Demo video:** https://youtu.be/jV82Wy_BQV0
 - **Testnet registry:** [`CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS`](https://stellar.expert/explorer/testnet/contract/CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS) (deployed at ledger `6448443`, Wasm `c6390101d64a01dab1ffff10ee8fe621ee7387700e24c6c6b346d8ab9c4d03ef`)
 
 ## Background (v1 to v2)
