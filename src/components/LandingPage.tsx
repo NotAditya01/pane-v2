@@ -149,7 +149,7 @@ function sampleContent(sample: RegistrySample) {
   return MODE_CONTENT;
 }
 
-const INSTALL_CMD = 'npm install @pane/core @pane/react';
+const INSTALL_CMD = 'git clone https://github.com/NotAditya01/pane-v2 && cd pane-v2 && npm install';
 
 const DEV_SNIPPET = `import { buildPreview } from "@pane/core";
 import { Networks } from "@stellar/stellar-sdk";
