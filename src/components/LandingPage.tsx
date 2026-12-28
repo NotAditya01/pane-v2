@@ -346,16 +346,16 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
             <div className="same-request"><span>Same request</span></div>
 
             <div className="request-half">
-              <h2>Pane v2 shows this</h2>
+              <h2>Pane shows this</h2>
               <div className="request-window decoded-request" data-blocked={blocked} aria-live="polite">
-                <WindowTitle title="Pane v2" />
+                <WindowTitle title="Pane" />
                 <div className="request-toolbar">
                   <strong>
                     <svg width="24" height="24" viewBox="0 0 28 28" fill="none" stroke="currentColor" className="brand-mark" aria-hidden="true">
                       <rect x="2.25" y="2.25" width="23.5" height="23.5" rx="5.75" strokeWidth="2.25" />
                       <path d="M13 3v22m0-11h12" strokeWidth="2.1" />
                     </svg>
-                    Pane v2
+                    Pane
                   </strong>
                   <DemoOrigin />
                 </div>
