@@ -1,10 +1,15 @@
 # Pane v2
 
-Pane previews Stellar Soroban transactions before a wallet asks you to sign. It decodes raw XDR, checks human-readable labels against on-chain contract code and curator attestations, and compares the declared action against simulated ledger effects. Even when Pane refuses to trust a label, it still shows the raw arguments, sub-invocations, balance changes, and warnings.
+Pane helps Stellar wallets and app developers show users what a Soroban transaction will do before they sign. It decodes raw XDR, checks human-readable labels against on-chain contract code and curator attestations, and compares the declared action against simulated ledger effects. Even when Pane refuses to trust a label, it still shows the raw arguments, sub-invocations, balance changes, and warnings.
 
-- **Live app:** https://pane-v2.vercel.app/
 - **Demo video:** https://youtu.be/jV82Wy_BQV0
 - **Testnet registry:** [`CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS`](https://stellar.expert/explorer/testnet/contract/CDDYVHJQZ7LVMYD32AY3UR7DPUBZNTWCZ6GLFUOLKPGGWGG5HUSLJKQS) (deployed at ledger `6448443`, Wasm `c6390101d64a01dab1ffff10ee8fe621ee7387700e24c6c6b346d8ab9c4d03ef`)
+
+## Try it in 60 seconds
+
+Open the [live preview](https://pane-v2.vercel.app/preview), choose **Hidden extra action**, and check the **v2 Clear-Signing Card**. This simulated sample shows **Intent Mismatch** and lists the unexpected call.
+
+**On-chain Testnet proof:** [Pane registry attestation](https://stellar.expert/explorer/testnet/tx/8cbf41a15ad7f3c62a2fc2562c58a26320ddd272227c4c9fb9d2142579e2fe18) and [Trustless Work escrow attestation](https://stellar.expert/explorer/testnet/tx/5bf1fa9acc0c0150ba2ebd85cf35ae6dae80a63f410cb3660dadddd1e9feeb13).
 
 ## Background (v1 to v2)
 
@@ -32,8 +37,8 @@ v1 translated Soroban calls into plain English with a basic registry lookup. v2 
 
 Two descriptors are attested on Stellar Testnet by curator `GAMVHCVOOI52NWRB5XZVEP25IDVZ6WZEAD4LEGUOS4C5B4EBVSCXJE74` (`pane-testnet`):
 
-- `registry/descriptors/pane-registry-v2.json` at ledger `6464698` ([tx `8cbf41a1`](https://stellar.expert/explorer/testnet/tx/8cbf41a15ad7f3c62a2fc2562c58a26320ddd272227c4c9fb9d2142579e2fe18))
-- `registry/descriptors/trustless-work-escrow.json` at ledger `6464700` ([tx `5bf1fa9a`](https://stellar.expert/explorer/testnet/tx/5bf1fa9acc0c0150ba2ebd85cf35ae6dae80a63f410cb3660dadddd1e9feeb13))
+- `registry/descriptors/pane-registry-v2.json` at ledger `6464698` (tx `8cbf41a1`)
+- `registry/descriptors/trustless-work-escrow.json` at ledger `6464700` (tx `5bf1fa9a`)
 
 `reflector-oracle.json` is intentionally not attested because its descriptor still holds a placeholder Wasm hash (`0000...0003`).
 
