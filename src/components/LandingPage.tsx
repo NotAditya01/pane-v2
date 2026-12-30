@@ -594,9 +594,9 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
           </div>
 
           <div className="dev-grid">
-            <div className="grid gap-3 min-w-0">
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-[12px] border border-[var(--code-border)] bg-[var(--code-bg)] text-[var(--code-ink)]">
-                <code className="text-sm overflow-x-auto whitespace-nowrap">
+            <div className="grid gap-3 min-w-0 max-w-full">
+              <div className="flex items-center justify-between gap-3 min-w-0 max-w-full overflow-hidden px-4 py-2.5 rounded-[12px] border border-[var(--code-border)] bg-[var(--code-bg)] text-[var(--code-ink)]">
+                <code className="flex-1 min-w-0 text-sm overflow-x-auto whitespace-nowrap">
                   <span className="code-cm mr-2 select-none">$</span>
                   {INSTALL_CMD}
                 </code>
