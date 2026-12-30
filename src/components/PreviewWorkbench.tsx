@@ -648,9 +648,9 @@ export function PreviewWorkbench({
                     )}
 
                   </div>
-                ) : (
+                ) : !v2Error ? (
                   <p>{t('Run preview to inspect the transaction.')}</p>
-                )}
+                ) : null}
               </div>
             ) : (
               <SegmentedPanel activeKey={lang} order={languages}>
@@ -682,13 +682,15 @@ export function PreviewWorkbench({
                 <div className="panel-section">
                   {partial && <p role="alert">Partial description. Review the raw operations and authorizations.</p>}
                   {skipped.map(op => <div key={op.operationIndex} className="risk-notice tone-warn">
-                    <strong>Unsupported operation #{op.operationIndex} · {op.kind}</strong>
-                    <p>{op.reason}</p>
-                    {op.authEntries?.map((entry, i) => <div key={i}>
-                      {entry.credentialsKind} · {entry.authorizer ?? 'Unknown authorizer'} · {entry.signatureExpirationLedger}
-                      <pre className="whitespace-pre-wrap break-all">{JSON.stringify(entry.rootInvocation, (key, value) =>
-                        key === 'scVal' ? undefined : value, 2)}</pre>
-                    </div>)}
+                    <div className="risk-notice-body">
+                      <strong>Unsupported operation #{op.operationIndex} · {op.kind}</strong>
+                      <p>{op.reason}</p>
+                      {op.authEntries?.map((entry, i) => <div key={i}>
+                        {entry.credentialsKind} · {entry.authorizer ?? 'Unknown authorizer'} · {entry.signatureExpirationLedger}
+                        <pre className="whitespace-pre-wrap break-all">{JSON.stringify(entry.rootInvocation, (key, value) =>
+                          key === 'scVal' ? undefined : value, 2)}</pre>
+                      </div>)}
+                    </div>
                   </div>)}
                   {selected >= 0 && (
                     <div className="fixture-strip">
@@ -839,7 +841,7 @@ export function PreviewWorkbench({
                           </div>
                         ))}
                       </motion.div>
-                    ) : (
+                    ) : busy || !error ? (
                       <motion.p
                         key={busy ? 'loading' : 'idle'}
                         initial={prefersReducedMotion ? false : { opacity: 0 }}
@@ -851,7 +853,7 @@ export function PreviewWorkbench({
                           ? t('Decoding transaction…')
                           : t('Run preview to inspect the transaction.')}
                       </motion.p>
-                    )}
+                    ) : null}
                   </AnimatePresence>
                 </div>
 

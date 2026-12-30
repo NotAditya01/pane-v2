@@ -79,8 +79,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 target="_blank"
                 rel="noreferrer"
               >
-                Testnet registry ·{' '}
-                <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
+                Testnet registry
+                {PANE_TESTNET_REGISTRY_ID && (
+                  <>
+                    {' · '}
+                    <span className="mono">{shortContractId(PANE_TESTNET_REGISTRY_ID)}</span>
+                  </>
+                )}
               </a>
             </div>
           </div>

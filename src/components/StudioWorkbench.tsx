@@ -672,9 +672,10 @@ export function StudioWorkbench({ entries, initial, registries }: {
               {CHECK_META.map((check) => {
                 const issues = report?.issues.filter((i) => i.layer === check.layer) ?? [];
                 const blocked = report?.issues.some((i) => i.layer < check.layer) ?? false;
-                const waiting = !report || blocked || (check.layer === 3 && !report.source);
-                const passed = !issues.length && !waiting;
-                const stateClass = issues.length
+                const unavailable = failed && !report;
+                const waiting = !unavailable && (!report || blocked || (check.layer === 3 && !report.source));
+                const passed = !unavailable && !issues.length && !waiting;
+                const stateClass = issues.length || unavailable
                   ? 'check-item-bad'
                   : passed
                     ? 'check-item-good'
@@ -685,7 +686,7 @@ export function StudioWorkbench({ entries, initial, registries }: {
                     <span className="inline-flex shrink-0" aria-hidden="true">
                       {passed ? (
                         <Check className="icon-xs" />
-                      ) : issues.length ? (
+                      ) : issues.length || unavailable ? (
                         <X className="icon-xs" />
                       ) : (
                         <Clock className="icon-xs" />
@@ -693,13 +694,15 @@ export function StudioWorkbench({ entries, initial, registries }: {
                     </span>
                     <span className="check-pill-label">{check.label}</span>
                     <span className="check-pill-state">
-                      {issues.length
-                        ? 'Fix needed'
-                        : passed
-                          ? check.layer === 3 && report?.source
-                            ? report.source
-                            : 'OK'
-                          : 'Waiting'}
+                      {unavailable
+                        ? 'Unavailable'
+                        : issues.length
+                          ? 'Fix needed'
+                          : passed
+                            ? check.layer === 3 && report?.source
+                              ? report.source
+                              : 'OK'
+                            : 'Waiting'}
                     </span>
                     <span className="check-pill-spec">{check.spec}</span>
                   </div>

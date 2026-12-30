@@ -148,7 +148,7 @@ export function SegmentedPanel({
   const variantCustom = { dir: direction, reduced: prefersReducedMotion };
 
   return (
-    <div className={cn('relative', className)}>
+    <div className={cn('relative overflow-x-clip', className)}>
       <AnimatePresence mode="wait" initial={false} custom={variantCustom}>
         <motion.div
           key={activeKey}

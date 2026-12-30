@@ -59,7 +59,7 @@ export function Navbar() {
             target="_blank"
             rel="noreferrer"
             className="testnet-pill"
-            title={`Live Testnet registry: ${PANE_TESTNET_REGISTRY_ID}`}
+            title={PANE_TESTNET_REGISTRY_ID ? `Live Testnet registry: ${PANE_TESTNET_REGISTRY_ID}` : 'Live Testnet registry'}
           >
             <span className="status-dot" aria-hidden="true" />
             <span className="testnet-pill-full">Testnet live</span>

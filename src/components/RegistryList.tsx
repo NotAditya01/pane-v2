@@ -52,6 +52,7 @@ export function RegistryList({ entries }: { entries: Entry[] }) {
 
   return (
     <CatalogFilter>
+      <div className="overflow-x-auto">
       <table className="catalog">
         <thead>
           <tr>
@@ -83,25 +84,30 @@ export function RegistryList({ entries }: { entries: Entry[] }) {
                 <small>{entry.layer2 ? formatPlainProvenanceStatus(entry.status).label : 'Invalid file'}</small>
               </td>
               <td>
-                <div className="flex gap-2">
-                  <Link className="secondary" href={`/registry/${entry.wasmHash}`} aria-label={`Inspect ${entry.name}`}>
-                    Details <ArrowUpRight className="icon-xs" aria-hidden="true" />
-                  </Link>
-                  <Link
-                    className="secondary"
-                    href={`/studio?hash=${entry.wasmHash}`}
-                    aria-label={`Open ${entry.name} in Label Builder`}
-                    title="Open in Label Builder"
-                  >
-                    <Braces className="icon-sm" aria-hidden="true" />
-                    <span>Builder</span>
-                  </Link>
-                </div>
+                {entry.wasmHash ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Link className="secondary" href={`/registry/${entry.wasmHash}`} aria-label={`Inspect ${entry.name}`}>
+                      Details <ArrowUpRight className="icon-xs" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      className="secondary"
+                      href={`/studio?hash=${entry.wasmHash}`}
+                      aria-label={`Open ${entry.name} in Label Builder`}
+                      title="Open in Label Builder"
+                    >
+                      <Braces className="icon-sm" aria-hidden="true" />
+                      <span>Builder</span>
+                    </Link>
+                  </div>
+                ) : (
+                  <span className="text-[var(--muted)]">Unavailable</span>
+                )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
     </CatalogFilter>
   );
 }

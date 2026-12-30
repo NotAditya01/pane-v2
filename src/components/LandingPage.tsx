@@ -464,7 +464,7 @@ export function LandingPage({ sample, mismatchXdr, registryId }: { mismatchXdr: 
                     )}
                   </span>
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="controls-group flex flex-wrap items-center gap-x-4 gap-y-2">
                     <button
                       type="button"
                       className="secondary flip-toggle-btn"

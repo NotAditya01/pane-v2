@@ -30,8 +30,9 @@ export function CopyButton({
       type="button"
       className={cn('copy', variant === 'dark' && 'copy-dark')}
       data-copied={copied ? 'true' : undefined}
+      data-error={status === 'Failed' ? 'true' : undefined}
       title={label}
-      aria-label={status || label}
+      aria-label={label}
       onClick={async () => {
         if (timerRef.current !== null) {
           clearTimeout(timerRef.current);
@@ -41,7 +42,7 @@ export function CopyButton({
           await navigator.clipboard.writeText(value);
           setStatus('Copied');
         } catch {
-          setStatus('Copy failed');
+          setStatus('Failed');
         }
         timerRef.current = setTimeout(() => {
           timerRef.current = null;
